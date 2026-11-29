@@ -91,7 +91,8 @@ async def identify_release(req: IdentificationRequest, db: AsyncSession = Depend
             
         # 2. Update MediaMetadata or create if new
         raw_local = re.sub(r'[^a-zA-Z0-9\s]', '', res_data.get('official_title') or 'unknown').lower().strip()
-        imdb_id = res_data.get("imdb_id") or f"local_{raw_local.replace(' ', '_')}"[:40]
+        tmdb_id = res_data.get("tmdb_id") or req.tmdb_id
+        imdb_id = res_data.get("imdb_id") or (f"tmdb_{tmdb_id}" if tmdb_id else f"local_{raw_local.replace(' ', '_')}"[:40])
         
         stmt = select(MediaMetadata).where(MediaMetadata.imdb_id == imdb_id)
         existing_meta = (await db.execute(stmt)).scalar()

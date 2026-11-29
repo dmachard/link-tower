@@ -234,3 +234,42 @@ async def test_ignore_releases_hides_and_prevents_reinsert():
         p.stop()
         await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_by_source_loads_poster_for_local_imdb_id():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    p = patch("app.services.release_service.settings")
+    mock_settings = p.start()
+    mock_settings.SCRAPER_SOURCES = [{"name": "SrcA", "enabled": True}]
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with Session() as async_db:
+            meta = MediaMetadata(
+                imdb_id="local_mon_film",
+                official_title="Mon Film",
+                year=2025,
+                poster_path="posters/local_mon_film.jpg",
+            )
+            link = DownloadLink(
+                url="https://1fichier.com/?localposter",
+                hoster="1fichier",
+                status="alive",
+                filename="Mon.Film.2025.1080p.mkv",
+                title="Mon Film",
+                year=2025,
+                category="movie",
+                source_name="SrcA",
+                imdb_id="local_mon_film",
+            )
+            async_db.add_all([meta, link])
+            await async_db.commit()
+
+            ReleaseService.invalidate_cache()
+            res = await ReleaseService.get_releases_by_source(async_db, recent=False)
+            assert res["rows"][0]["items"][0]["poster_path"] == "posters/local_mon_film.jpg"
+    finally:
+        p.stop()
+        await engine.dispose()
+

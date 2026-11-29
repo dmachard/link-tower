@@ -469,17 +469,20 @@ class ReleaseService:
                 if not ordered_keys:
                     continue
 
-                imdb_ids = [
+                all_imdb_ids = [
                     grouped_map[k]["rep"].imdb_id
                     for k in ordered_keys
-                    if grouped_map[k]["rep"].imdb_id and not grouped_map[k]["rep"].imdb_id.startswith("local")
+                    if grouped_map[k]["rep"].imdb_id
                 ]
+                imdb_ids = [cid for cid in all_imdb_ids if not cid.startswith("local")]
                 meta_by_imdb = {}
                 counts_by_imdb = {}
-                if imdb_ids:
-                    meta_res = await db.execute(select(MediaMetadata).where(MediaMetadata.imdb_id.in_(imdb_ids)))
+                if all_imdb_ids:
+                    meta_res = await db.execute(select(MediaMetadata).where(MediaMetadata.imdb_id.in_(all_imdb_ids)))
                     for m in meta_res.scalars().all():
                         meta_by_imdb[m.imdb_id] = m
+
+                if imdb_ids:
 
                     cnt_stmt = select(
                         DownloadLink.imdb_id,
