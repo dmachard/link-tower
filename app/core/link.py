@@ -98,7 +98,9 @@ async def schedule_old_links_recheck(session: AsyncSession, added_links: List[Do
         old_urls = [u for u in res.scalars().all() if isinstance(u, str)]
         if old_urls:
             print(f"[LINK] Rechecking {len(old_urls)} old link(s) sequentially...")
-            await _reverify_old_links_bg(old_urls, session=session)
+            # Release any SQLite write lock held by the caller before slow network/browser checks
+            await session.commit()
+            await _reverify_old_links_bg(old_urls)
     except Exception as e:
         print(f"[LINK] Schedule old-link recheck error: {e}")
 
