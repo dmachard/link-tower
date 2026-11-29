@@ -531,3 +531,27 @@ def test_next_interval_seconds_jitter():
         assert all(_next_interval_seconds() >= 60.0 for _ in range(50))
 
 
+@pytest.mark.asyncio
+async def test_run_scrapers_serialized_by_scan_lock():
+    import asyncio
+    from app.core.scheduler import run_scrapers
+
+    events = []
+    scraper = MagicMock()
+    scraper.name = "S1"
+    scraper.enabled = True
+
+    async def slow_run(_scraper):
+        events.append("start")
+        await asyncio.sleep(0.05)
+        events.append("end")
+
+    with patch("app.core.scheduler.get_scrapers", new_callable=AsyncMock, return_value=[scraper]), \
+         patch("app.core.scheduler.run_scraper", side_effect=slow_run), \
+         patch("app.core.scheduler.post_scraping_flow", new_callable=AsyncMock):
+        await asyncio.gather(run_scrapers("S1"), run_scrapers("S1"))
+
+    assert events == ["start", "end", "start", "end"]
+
+
+

@@ -1,6 +1,7 @@
 import asyncio
 import random
 import traceback
+from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -208,20 +209,35 @@ async def post_scraping_flow():
         except Exception as e:
             print(f"[SCHEDULER] Error during auto-export: {e}")
 
+_SCAN_LOCK: Optional[asyncio.Lock] = None
+_SCAN_LOCK_LOOP: Optional[asyncio.AbstractEventLoop] = None
+
+
+def get_scan_lock() -> asyncio.Lock:
+    """Global lock per event loop to serialize all scraping/scanning tasks 1 by 1."""
+    global _SCAN_LOCK, _SCAN_LOCK_LOOP
+    loop = asyncio.get_running_loop()
+    if _SCAN_LOCK is None or _SCAN_LOCK_LOOP is not loop:
+        _SCAN_LOCK = asyncio.Lock()
+        _SCAN_LOCK_LOOP = loop
+    return _SCAN_LOCK
+
+
 async def run_scrapers(source_name: str = None):
     """Runs all scrapers or a specific one once. Used by manual trigger."""
-    scrapers = await get_scrapers()
-    for scraper in scrapers:
-        if source_name:
-            if scraper.name.lower() != source_name.lower():
+    async with get_scan_lock():
+        scrapers = await get_scrapers()
+        for scraper in scrapers:
+            if source_name:
+                if scraper.name.lower() != source_name.lower():
+                    continue
+            elif not scraper.enabled:
+                print(f"[SCHEDULER] Skipping scraper {scraper.name} (disabled in config)")
                 continue
-        elif not scraper.enabled:
-            print(f"[SCHEDULER] Skipping scraper {scraper.name} (disabled in config)")
-            continue
+            
+            await run_scraper(scraper)
         
-        await run_scraper(scraper)
-    
-    await post_scraping_flow()
+        await post_scraping_flow()
 
 async def run_categorization():
     """Runs the categorization process only."""
@@ -301,7 +317,8 @@ async def scheduler_loop():
                         if last_run_dates.get(scraper.name) != today_str:
                             print(f"[SCHEDULER] [{datetime_now()}] Triggering scheduled scraper: {scraper.name} (scheduled for {sc_hour:02d}h)")
                             last_run_dates[scraper.name] = today_str
-                            await run_scraper(scraper)
+                            async with get_scan_lock():
+                                await run_scraper(scraper)
                             run_any = True
                 else:
                     # Interval scraper: runs in global window, at the specified interval (+/- jitter)
@@ -310,7 +327,8 @@ async def scheduler_loop():
                         if current_time >= next_run:
                             print(f"[SCHEDULER] [{datetime_now()}] Triggering interval scraper: {scraper.name}")
                             next_run_times[scraper.name] = current_time + _next_interval_seconds()
-                            await run_scraper(scraper)
+                            async with get_scan_lock():
+                                await run_scraper(scraper)
                             run_any = True
             
             if run_any:

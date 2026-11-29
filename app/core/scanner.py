@@ -22,6 +22,11 @@ class DirectScanner:
         """
         Processes a list of URLs and returns stats.
         """
+        from app.core.scheduler import get_scan_lock
+        async with get_scan_lock():
+            return await self._scan_urls_impl(urls, force=force)
+
+    async def _scan_urls_impl(self, urls: List[str], force: bool = False):
         results = []
         async with async_playwright() as p:
             browser = await p.chromium.launch(headless=True)
@@ -103,6 +108,11 @@ class DirectScanner:
         Extracts links from raw text using configured patterns and processes them.
         Supports both direct hoster links and unlocker links (e.g. MultiUp).
         """
+        from app.core.scheduler import get_scan_lock
+        async with get_scan_lock():
+            return await self._scan_text_impl(text, force=force)
+
+    async def _scan_text_impl(self, text: str, force: bool = False):
         from app.core.config import settings
         from app.services.unlocker import LinkUnlocker
 

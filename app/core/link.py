@@ -14,8 +14,8 @@ _RECHECK_MIN_AGE = timedelta(hours=24)
 _RECHECK_MAX_PER_BATCH = 20
 
 
-async def _reverify_old_links_bg(urls: List[str]):
-    """Background check of older alive links; marks confirmed dead links."""
+async def _reverify_old_links_bg(urls: List[str], session: AsyncSession = None):
+    """Checks older alive links sequentially; marks confirmed dead links."""
     if not urls:
         return
     try:
@@ -30,7 +30,8 @@ async def _reverify_old_links_bg(urls: List[str]):
             return
 
         now = datetime.now(timezone.utc)
-        async with AsyncSessionLocal() as db:
+
+        async def _apply_updates(db: AsyncSession):
             if dead_urls:
                 await db.execute(
                     update(DownloadLink)
@@ -50,11 +51,18 @@ async def _reverify_old_links_bg(urls: List[str]):
                         last_checked=now,
                     )
                 )
-            await db.commit()
+
+        if session is not None:
+            await _apply_updates(session)
+            await session.flush()
+        else:
+            async with AsyncSessionLocal() as db:
+                await _apply_updates(db)
+                await db.commit()
         release_service.invalidate_cache()
         print(f"[LINK] Rechecked old link(s): {len(alive_urls)} alive, {len(dead_urls)} dead.")
     except Exception as e:
-        print(f"[LINK] Background old-link recheck error: {e}")
+        print(f"[LINK] Old-link recheck error: {e}")
 
 
 async def schedule_old_links_recheck(session: AsyncSession, added_links: List[DownloadLink]):
@@ -89,8 +97,8 @@ async def schedule_old_links_recheck(session: AsyncSession, added_links: List[Do
         res = await session.execute(stmt)
         old_urls = [u for u in res.scalars().all() if isinstance(u, str)]
         if old_urls:
-            print(f"[LINK] Scheduling background recheck for {len(old_urls)} old link(s)...")
-            asyncio.create_task(_reverify_old_links_bg(old_urls))
+            print(f"[LINK] Rechecking {len(old_urls)} old link(s) sequentially...")
+            await _reverify_old_links_bg(old_urls, session=session)
     except Exception as e:
         print(f"[LINK] Schedule old-link recheck error: {e}")
 
