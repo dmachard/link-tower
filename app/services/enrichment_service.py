@@ -76,7 +76,11 @@ class EnrichmentService:
                 res_data = await tmdb_service.fetch_metadata_by_imdb_id(force_imdb_id, link.title, link.year)
             
             if not res_data:
-                res_data = await tmdb_service.fetch_metadata(search_title, link.year, link.category)
+                candidates = parser_service.split_aka_titles(link.title) or [search_title]
+                for cand in candidates:
+                    res_data = await tmdb_service.fetch_metadata(cand, link.year, link.category)
+                    if res_data:
+                        break
             
             if res_data:
                 official_title = res_data.get("official_title")

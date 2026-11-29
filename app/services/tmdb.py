@@ -31,6 +31,17 @@ class TMDbService:
         if not self.api_key or "[YOUR_KEY]" in self.api_key or "TMDB_API_KEY" in self.api_key:
             return None
 
+        import re
+        if title and re.search(r'(?:^|[\s._])a\.?k\.?a\.?(?:$|[\s._])', title, re.I):
+            from app.services.parser_service import parser_service
+            candidates = parser_service.split_aka_titles(title)
+            if len(candidates) > 1:
+                for cand in candidates:
+                    res = await self.fetch_metadata(cand, year=year, media_type=media_type, language=language)
+                    if res:
+                        return res
+                return None
+
         search_lang = language or settings.DEFAULT_LANGUAGE
         if len(search_lang) == 2:
             if search_lang.lower() == "en":

@@ -29,10 +29,24 @@ def test_extract_v_quality(filename, expected):
     ("The.Godfather.Pt.1", "The Godfather"),
     ("Le Parrain, 2e partie", "Le Parrain"),
     ("Le Nom de la Rose 1986", "Le Nom de la Rose"),
+    ("Die Einsiedler AKA The Eremites", "Die Einsiedler"),
+    ("Die.Einsiedler.a.k.a.The.Eremites.2016.1080p", "Die Einsiedler"),
 ])
 def test_clean_search_title(original, expected):
     """Test that titles are cleaned correctly for search engines."""
     assert parser_service.clean_search_title(original) == expected
+
+
+def test_split_aka_titles():
+    assert parser_service.split_aka_titles("Die Einsiedler AKA The Eremites") == [
+        "Die Einsiedler",
+        "The Eremites",
+    ]
+    assert parser_service.split_aka_titles("Die.Einsiedler.a.k.a.The.Eremites.2016.1080p") == [
+        "Die Einsiedler",
+        "The Eremites",
+    ]
+    assert parser_service.split_aka_titles("Inception") == ["Inception"]
 
 @pytest.mark.parametrize("original, expected", [
     ("Disney Plus", "Disney+"),

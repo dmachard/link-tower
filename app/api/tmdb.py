@@ -29,32 +29,41 @@ async def search_tmdb(query: str, type: str = "movie", lang: str = None):
     """
     try:
         from app.services.tmdb import tmdb_service
+        from app.services.parser_service import parser_service
         search_lang = lang or settings.DEFAULT_LANGUAGE
         if len(search_lang) == 2:
             search_lang = f"{search_lang}-{search_lang.upper()}"
 
+        queries = parser_service.split_aka_titles(query) if re.search(r'(?:^|[\s._])a\.?k\.?a\.?(?:$|[\s._])', query, re.I) else [query]
+        queries = queries or [query]
+
         async with httpx.AsyncClient(timeout=10.0) as client:
-            search_params = {
-                "api_key": tmdb_service.api_key,
-                "query": query,
-                "language": search_lang
-            }
-            
             endpoint = "search/movie" if type == "movie" else "search/tv"
-            r = await client.get(f"{tmdb_service.base_url}/{endpoint}", params=search_params)
-            r.raise_for_status()
-            data = r.json()
-            
             results = []
-            for res in data.get("results", []):
-                date_str = res.get("release_date") or res.get("first_air_date") or ""
-                results.append({
-                    "id": res.get("id"),
-                    "title": res.get("title") or res.get("name"),
-                    "year": date_str[:4] if date_str else "N/A",
-                    "poster_path": f"https://image.tmdb.org/t/p/w200{res.get('poster_path')}" if res.get("poster_path") else None,
-                    "overview": res.get("overview")
-                })
+            seen_ids = set()
+            for q_part in queries:
+                search_params = {
+                    "api_key": tmdb_service.api_key,
+                    "query": q_part,
+                    "language": search_lang
+                }
+                r = await client.get(f"{tmdb_service.base_url}/{endpoint}", params=search_params)
+                r.raise_for_status()
+                data = r.json()
+
+                for res in data.get("results", []):
+                    rid = res.get("id")
+                    if rid in seen_ids:
+                        continue
+                    seen_ids.add(rid)
+                    date_str = res.get("release_date") or res.get("first_air_date") or ""
+                    results.append({
+                        "id": rid,
+                        "title": res.get("title") or res.get("name"),
+                        "year": date_str[:4] if date_str else "N/A",
+                        "poster_path": f"https://image.tmdb.org/t/p/w200{res.get('poster_path')}" if res.get("poster_path") else None,
+                        "overview": res.get("overview")
+                    })
             return results
     except Exception as e:
         print(f"[API] TMDb search error: {e}")

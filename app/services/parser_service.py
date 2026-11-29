@@ -78,8 +78,8 @@ class ParserService:
         # 6. Normalize spaces BEFORE splitting on group separators
         t = re.sub(r'\s+', ' ', t).strip()
 
-        # 7. Remove everything after common separators (often titles end with " - GROUP")
-        t = re.split(r' \- | \– ', t)[0]
+        # 7. Remove everything after common separators (often titles end with " - GROUP" or " AKA Alt Title")
+        t = re.split(r' \- | \– |\s+(?:aka|a\s+k\s+a)\s+', t, flags=re.I)[0]
             
         # 8. Final cleanup
         t = t.strip()
@@ -89,6 +89,21 @@ class ParserService:
             return p.get('title').strip()
             
         return t
+
+    @staticmethod
+    def split_aka_titles(title: str) -> list:
+        """Splits a title on AKA / a.k.a. and returns cleaned unique candidate titles."""
+        if not title:
+            return []
+        parts = re.split(r'[\s._]+a\.?k\.?a\.?[\s._]+', title, flags=re.I)
+        candidates = []
+        seen = set()
+        for part in parts:
+            cleaned = ParserService.clean_search_title(part)
+            if cleaned and cleaned.lower() not in seen:
+                seen.add(cleaned.lower())
+                candidates.append(cleaned)
+        return candidates
 
     @staticmethod
     def parse_filename(filename: str) -> Dict[str, Any]:
