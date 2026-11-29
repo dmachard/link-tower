@@ -258,23 +258,28 @@ class Hoster:
                 results[link] = {"status": "unknown", "host": domain or "unknown", "filename": None, "size": 0}
 
         if direct_links:
-            print(f"[HOSTER] Checking {len(direct_links)} links...")
+            total = len(direct_links)
+            done = 0
+            print(f"[HOSTER] Checking {total} links...")
             sem = _get_global_hoster_semaphore()
             delay = float(getattr(settings, "HOSTER_CHECK_DELAY_SECONDS", 0) or 0)
             async with aiohttp.ClientSession() as session:
                 async def wrapped_check(link, mapper):
+                    nonlocal done
                     async with sem:
                         label = getattr(mapper, "name", None) or mapper.__name__[:-7]
                         try:
                             res = await mapper.check(link, session)
+                            done += 1
                             status = res.get("status", "unknown").upper()
                             detail = res.get("filename") or link
                             if status == "ERROR":
                                 detail = f"{link} ({res['error']})" if res.get("error") else link
-                            print(f"[HOSTER] {label} | {status} | {detail}")
+                            print(f"[HOSTER] [{done}/{total}] {label} | {status} | {detail}")
                             return link, res
                         except Exception as e:
-                            print(f"[HOSTER] {label} | ERROR | {link}: {e}")
+                            done += 1
+                            print(f"[HOSTER] [{done}/{total}] {label} | ERROR | {link}: {e}")
                             return link, {"status": "error", "error": str(e)}
                         finally:
                             if delay > 0:

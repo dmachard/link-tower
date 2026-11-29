@@ -685,8 +685,8 @@ body:has(.modal-overlay.active) {
 }
 
 .modal-overlay {
-    background: rgba(0, 0, 0, 0.72) !important;
-    backdrop-filter: blur(8px) !important;
+    background: rgba(0, 0, 0, 0.78) !important;
+    backdrop-filter: none !important;
     overscroll-behavior: contain;
 }
 

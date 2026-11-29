@@ -31,13 +31,10 @@ class ReleaseService:
 
     @staticmethod
     async def get_threshold(db: AsyncSession, recent: bool, hours: int = None):
-        """Unified threshold calculation for novelty window (today since 00:00 local time)."""
+        """Unified threshold calculation for novelty window (rolling 24h by default)."""
         if not recent:
             return None
-        if hours:
-            return datetime.now(timezone.utc) - timedelta(hours=hours)
-
-        return datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        return datetime.now(timezone.utc) - timedelta(hours=hours or 24)
 
     @staticmethod
     def _release_sig(filename: Optional[str]) -> str:
