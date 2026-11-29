@@ -6,6 +6,7 @@ export const CONFIG = {
         releases: [
             { type: 'category', value: 'movie', i18n: 'filter_movies', icon: 'fas fa-film' },
             { type: 'category', value: 'series', i18n: 'filter_series', icon: 'fas fa-tv' },
+            { type: 'recent', value: 'true', i18n: 'tab_new_links', icon: 'fas fa-bolt' },
             { type: 'local', value: 'true', i18n: 'filter_local', icon: 'fas fa-map-marker-alt' },
             { type: 'resolution', value: '2160p', label: '2160p' },
             { type: 'resolution', value: '1080p', label: '1080p' },
