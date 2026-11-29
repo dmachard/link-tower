@@ -2,10 +2,10 @@ import asyncio
 import shutil
 from typing import List
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends
 from fastapi.responses import FileResponse
-from sqlalchemy import select, delete
+from sqlalchemy import select, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -579,46 +579,73 @@ async def trigger_download_get(url: str, background_tasks: BackgroundTasks):
 
 class CheckLinksRequest(BaseModel):
     urls: List[str]
+    force: bool = False
 
 @router.post("/check-links")
 async def check_links(request: CheckLinksRequest, db: AsyncSession = Depends(get_db)):
     """
     Checks if a list of links is alive using the direct Hoster service and persists status/last_checked.
+    Skips links already checked within the last 24h unless force=True.
     """
     from sqlalchemy import func, update
     from app.core.hoster import Hoster
     from app.db.models import DownloadLink
     from app.services.release_service import release_service
 
-    hoster = Hoster()
-    result = await hoster.check_links(request.urls)
+    result = {}
+    urls_to_check = list(request.urls)
 
-    dead_urls = [u for u, r in result.items() if r.get("status") == "dead"]
-    alive_urls = [u for u, r in result.items() if r.get("status") == "alive"]
-    if dead_urls or alive_urls:
-        now = datetime.now(timezone.utc)
-        if dead_urls:
-            await db.execute(
-                update(DownloadLink)
-                .where(DownloadLink.url.in_(dead_urls))
-                .values(
-                    status="dead",
-                    created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                    last_checked=now,
+    if not request.force and urls_to_check:
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
+        rows = (
+            await db.execute(select(DownloadLink).where(DownloadLink.url.in_(urls_to_check)))
+        ).scalars().all()
+        fresh_urls = set()
+        for row in rows:
+            if row.status in ("alive", "dead") and row.last_checked:
+                lc = row.last_checked.replace(tzinfo=timezone.utc) if row.last_checked.tzinfo is None else row.last_checked
+                if lc >= cutoff:
+                    fresh_urls.add(row.url)
+                    result[row.url] = {
+                        "status": row.status,
+                        "host": row.hoster,
+                        "filename": row.filename,
+                        "size": row.size_bytes or 0,
+                        "cached": True,
+                    }
+        urls_to_check = [u for u in urls_to_check if u not in fresh_urls]
+
+    if urls_to_check:
+        hoster = Hoster()
+        checked = await hoster.check_links(urls_to_check)
+        result.update(checked)
+
+        dead_urls = [u for u, r in checked.items() if r.get("status") == "dead"]
+        alive_urls = [u for u, r in checked.items() if r.get("status") == "alive"]
+        if dead_urls or alive_urls:
+            now = datetime.now(timezone.utc)
+            if dead_urls:
+                await db.execute(
+                    update(DownloadLink)
+                    .where(DownloadLink.url.in_(dead_urls))
+                    .values(
+                        status="dead",
+                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
+                        last_checked=now,
+                    )
                 )
-            )
-        if alive_urls:
-            await db.execute(
-                update(DownloadLink)
-                .where(DownloadLink.url.in_(alive_urls))
-                .values(
-                    status="alive",
-                    created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                    last_checked=now,
+            if alive_urls:
+                await db.execute(
+                    update(DownloadLink)
+                    .where(DownloadLink.url.in_(alive_urls))
+                    .values(
+                        status="alive",
+                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
+                        last_checked=now,
+                    )
                 )
-            )
-        await db.commit()
-        release_service.invalidate_cache()
+            await db.commit()
+            release_service.invalidate_cache()
 
     return result
 
@@ -698,9 +725,14 @@ async def check_source_links(request: SourceCheckRequest, db: AsyncSession = Dep
         return {"status": "running", "queued": _SOURCE_CHECK_JOBS[job_key].get("queued", 0)}
 
     cap = max(1, min(request.limit, 200))
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     stmt = (
         select(DownloadLink.url)
-        .where(DownloadLink.source_name == request.source, DownloadLink.status == "alive")
+        .where(
+            DownloadLink.source_name == request.source,
+            DownloadLink.status == "alive",
+            or_(DownloadLink.last_checked == None, DownloadLink.last_checked < cutoff),
+        )
     )
     if request.category:
         stmt = stmt.where(DownloadLink.category == request.category)

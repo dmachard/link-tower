@@ -74,3 +74,52 @@ async def test_hoster_shared_semaphore_and_delay():
         mock_sleep.assert_called_with(1.5)
 
 
+@pytest.mark.asyncio
+async def test_check_links_skips_recently_checked():
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import AsyncMock, patch
+    from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+    from sqlalchemy.orm import sessionmaker
+    from app.db.database import Base
+    from app.db.models import DownloadLink
+    from app.api.downloads import check_links, CheckLinksRequest
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with Session() as db:
+            now = datetime.now(timezone.utc)
+            fresh = DownloadLink(
+                url="https://1fichier.com/?fresh",
+                hoster="1fichier",
+                status="alive",
+                filename="Fresh.mkv",
+                last_checked=now - timedelta(hours=2),
+            )
+            stale = DownloadLink(
+                url="https://1fichier.com/?stale",
+                hoster="1fichier",
+                status="alive",
+                filename="Stale.mkv",
+                last_checked=now - timedelta(hours=30),
+            )
+            db.add_all([fresh, stale])
+            await db.commit()
+
+            with patch("app.core.hoster.Hoster.check_links", new_callable=AsyncMock) as mock_check:
+                mock_check.return_value = {
+                    stale.url: {"status": "dead", "host": "1fichier", "filename": "Stale.mkv", "size": 0}
+                }
+                res = await check_links(CheckLinksRequest(urls=[fresh.url, stale.url]), db=db)
+
+            mock_check.assert_called_once_with([stale.url])
+            assert res[fresh.url]["status"] == "alive"
+            assert res[fresh.url]["cached"] is True
+            assert res[stale.url]["status"] == "dead"
+    finally:
+        await engine.dispose()
+
+
+
