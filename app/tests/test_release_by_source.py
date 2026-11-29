@@ -273,3 +273,53 @@ async def test_by_source_loads_poster_for_local_imdb_id():
         p.stop()
         await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_grouped_releases_source_scoped_counts_and_date():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with Session() as async_db:
+            now = datetime.now(timezone.utc)
+            old_dt = now - timedelta(days=30)
+            old_link = DownloadLink(
+                url="https://1fichier.com/?old-src1",
+                hoster="1fichier",
+                status="alive",
+                filename="Gotham.Knights.S01E01.1080p.mkv",
+                title="Gotham Knights",
+                year=2023,
+                category="series",
+                source_name="1Fichier-Dir",
+                imdb_id="tt16418896",
+                created_at=old_dt,
+                last_checked=old_dt,
+            )
+            new_other_src = DownloadLink(
+                url="https://1fichier.com/?new-quickscan",
+                hoster="1fichier",
+                status="alive",
+                filename="Gotham.Knights.S01E02.1080p.mkv",
+                title="Gotham Knights",
+                year=2023,
+                category="series",
+                source_name="Quick-Scan",
+                imdb_id="tt16418896",
+                created_at=now,
+                last_checked=now,
+            )
+            async_db.add_all([old_link, new_other_src])
+            await async_db.commit()
+
+            res = await ReleaseService.get_grouped_releases(
+                async_db, source="1Fichier-Dir", category="series", recent=False
+            )
+            item = res["items"][0]
+            assert item["new_count"] == 0
+            assert item["all_count"] == 1
+            assert item["last_updated"].startswith(old_dt.strftime("%Y-%m-%d"))
+    finally:
+        await engine.dispose()
+

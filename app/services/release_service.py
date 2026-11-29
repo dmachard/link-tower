@@ -288,13 +288,33 @@ class ReleaseService:
             releases = rel_result.scalars().all()
 
             resolutions_map, card_count = ReleaseService._format_group_releases(releases, novelty_threshold)
-            group_latest = (releases[0].created_at or releases[0].last_checked) if releases else None
+            if source:
+                group_latest = g_latest
+                src_sigs = {}
+                for l in releases:
+                    if l.source_name != source or l.status != "alive":
+                        continue
+                    sig = ReleaseService._release_sig(l.filename)
+                    is_n = False
+                    l_added = l.created_at or l.last_checked
+                    if novelty_threshold and l_added:
+                        lc = l_added.replace(tzinfo=timezone.utc) if l_added.tzinfo is None else l_added
+                        is_n = lc >= novelty_threshold
+                    src_sigs[sig] = src_sigs.get(sig, False) or is_n
+                item_extra = {
+                    "new_count": sum(1 for v in src_sigs.values() if v),
+                    "all_count": len(src_sigs),
+                }
+            else:
+                group_latest = (releases[0].created_at or releases[0].last_checked) if releases else None
+                item_extra = {}
             items.append({
                 "title": g_title, "official_title": g_official, "year": g_off_year or g_year,
                 "category": g_cat, "poster_path": g_poster, "plot_en": g_plot_en, "plot_fr": g_plot_fr,
                 "title_fr": g_title_fr, "rating": g_rating, "imdb_id": g_imdb,
                 "last_updated": group_latest.isoformat() if hasattr(group_latest, "isoformat") else group_latest,
-                "resolutions": resolutions_map, "count": card_count
+                "resolutions": resolutions_map, "count": card_count,
+                **item_extra,
             })
             
         return {

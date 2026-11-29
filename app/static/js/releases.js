@@ -781,8 +781,8 @@ export const openReleaseModal = (group, currentSource = '') => {
 const createPosterCard = (group, showCatBadge = true, sourceName = '') => {
     const card = document.createElement('div');
     const posterUrl = resolvePosterUrl(group.poster_path);
-    const newCount = countSubReleases(group, true);
-    const allCount = countSubReleases(group, false);
+    const newCount = group.new_count !== undefined ? group.new_count : countSubReleases(group, true);
+    const allCount = group.all_count !== undefined ? group.all_count : countSubReleases(group, false);
     const titleText = getGroupTitle(group);
     const catClass = group.category ? `cat-${group.category}` : '';
 
