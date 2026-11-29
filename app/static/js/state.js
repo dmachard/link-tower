@@ -1,6 +1,6 @@
 export const CONFIG = {
     views: {
-        releases: { limit: 20, recent: false, hours: null }
+        releases: { limit: 20, recent: true, hours: null }
     },
     filters: {
         releases: [
@@ -17,7 +17,7 @@ export const CONFIG = {
 export const state = {
     currentView: 'releases',
     language: 'fr',
-    releases: { items: [], rows: [], page: 1, limit: 20, total: 0, pages: 0, query: '', category: 'movie', source: '', resolution: '', year: '', network: '', recent: false, hours: null, local: '' },
+    releases: { items: [], rows: [], page: 1, limit: 20, total: 0, pages: 0, query: '', category: 'movie', source: '', resolution: '', year: '', network: '', recent: true, hours: null, local: '' },
     downloads: { items: [], active: {}, query: '' },
     errors: { items: [], page: 1, limit: 20, total: 0, pages: 0 },
     sources: [],
