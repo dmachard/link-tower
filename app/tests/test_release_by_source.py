@@ -323,3 +323,38 @@ async def test_grouped_releases_source_scoped_counts_and_date():
     finally:
         await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_release_detail_works_for_local_imdb_id_with_year_mismatch():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with Session() as async_db:
+            meta = MediaMetadata(
+                imdb_id="local_penny_dreadful_integrale",
+                official_title="Penny Dreadful INTEGRALE",
+                year=2014,
+            )
+            link = DownloadLink(
+                url="https://1fichier.com/?penny",
+                hoster="1fichier",
+                status="alive",
+                filename="Penny.Dreadful.INTEGRALE.1080p.mkv",
+                title="Penny Dreadful INTEGRALE",
+                year=None,
+                category="series",
+                source_name="Quick-Scan",
+                imdb_id="local_penny_dreadful_integrale",
+            )
+            async_db.add_all([meta, link])
+            await async_db.commit()
+
+            detail = await ReleaseService.get_release_detail(
+                async_db, imdb_id="local_penny_dreadful_integrale"
+            )
+            assert detail["count"] == 1
+    finally:
+        await engine.dispose()
+

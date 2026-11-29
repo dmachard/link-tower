@@ -601,7 +601,7 @@ class ReleaseService:
     ):
         """Returns formatted resolutions/links for a single release on demand."""
         novelty_threshold = await ReleaseService.get_threshold(db, True, hours)
-        if imdb_id and not imdb_id.startswith("local"):
+        if imdb_id and imdb_id != "N/A":
             stmt = select(DownloadLink).where(
                 DownloadLink.imdb_id == imdb_id,
                 DownloadLink.status.in_(["alive", "dead"])

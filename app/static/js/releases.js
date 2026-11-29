@@ -754,7 +754,7 @@ export const openReleaseModal = (group, currentSource = '') => {
         linksBody.innerHTML = '<div class="detail-empty-links"><i class="fas fa-spinner fa-spin"></i></div>';
 
         const url = new URL('/api/releases/detail', window.location.origin);
-        if (group.imdb_id && !group.imdb_id.startsWith('local')) {
+        if (group.imdb_id && group.imdb_id !== 'N/A') {
             url.searchParams.append('imdb_id', group.imdb_id);
         } else {
             if (group.title) url.searchParams.append('title', group.title);
