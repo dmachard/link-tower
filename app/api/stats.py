@@ -435,10 +435,10 @@ async def rescan_error(url: str, background_tasks: BackgroundTasks, db: AsyncSes
     orig_year = dl.year if dl else None
     orig_category = dl.category if dl else None
 
-    # 3. Delete existing DownloadLink so check_links treats it as new
+    # 3. Delete existing DownloadLink so check_links treats it as new (commit to release SQLite write lock)
     if dl:
         await db.execute(delete(DownloadLink).where(DownloadLink.url == url))
-        await db.flush()
+        await db.commit()
 
     # 4. Check the link using LinkManager
     manager = LinkManager()

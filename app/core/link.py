@@ -183,6 +183,10 @@ class LinkManager:
             print(f"[LINK] No new links for {source_name} in this batch.")
             return []
 
+        # Release any read/write transaction before slow hoster network/browser checks
+        # so SQLite never holds a stale snapshot across hoster I/O (avoids instant SQLITE_BUSY on write upgrade).
+        await session.commit()
+
         print(f"[LINK] Verifying {len(new_links)} {'(forced)' if force else 'new'} links via hoster...")
         hv_results = await self.hoster.check_links(new_links)
         
@@ -308,6 +312,7 @@ class LinkManager:
                 except sqlalchemy.exc.OperationalError as oe:
                     if "locked" in str(oe).lower() and attempt < 4:
                         print(f"[LINK] Database locked while inserting {link}, retrying in {(attempt + 1) * 0.5}s...")
+                        await session.rollback()
                         await asyncio.sleep((attempt + 1) * 0.5)
                     else:
                         raise
