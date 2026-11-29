@@ -526,7 +526,7 @@ export const openReleaseModal = (group, currentSource = '') => {
     btnIdentify.innerHTML = '<i class="fas fa-wand-magic-sparkles"></i>';
     btnIdentify.onclick = () => {
         import('./modals.js').then(({ openIdentifyModal }) =>
-            openIdentifyModal(collectGroupIds(group), group.official_title || group.title || '')
+            openIdentifyModal(collectGroupIds(group), group.official_title || group.title || '', group.year)
         );
     };
     actionsEl.appendChild(btnIdentify);

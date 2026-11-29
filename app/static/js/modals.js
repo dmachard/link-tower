@@ -4,11 +4,13 @@ import { fetchData } from './api.js';
 
 let identifyTargetLinks = [];
 
-export const openIdentifyModal = (linkIds, title) => {
+export const openIdentifyModal = (linkIds, title, year = null) => {
     identifyTargetLinks = linkIds;
     const modal = document.getElementById('identify-modal');
     const input = document.getElementById('identify-search-input');
     const results = document.getElementById('identify-results');
+    const yearEl = document.getElementById('identify-release-year');
+    if (yearEl) yearEl.textContent = year ? `(${year})` : '';
     input.value = title;
     results.innerHTML = '';
     modal.classList.add('active');
