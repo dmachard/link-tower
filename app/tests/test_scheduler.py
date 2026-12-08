@@ -555,7 +555,8 @@ async def test_run_scrapers_serialized_by_scan_lock():
 
 
 @pytest.mark.asyncio
-async def test_startup_respects_app_role():
+async def test_startup_respects_app_role(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.core.config.settings.POSTER_DIR", str(tmp_path / "posters"))
     import app.main as main_mod
 
     with patch.object(main_mod, "init_db", new_callable=AsyncMock), \
@@ -595,7 +596,8 @@ async def test_delegate_auto_download_posts_to_web():
 
 
 @pytest.mark.asyncio
-async def test_worker_entrypoint_runs_init_and_scheduler():
+async def test_worker_entrypoint_runs_init_and_scheduler(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.core.config.settings.POSTER_DIR", str(tmp_path / "posters"))
     import app.worker as worker_mod
 
     with patch.object(worker_mod, "init_db", new_callable=AsyncMock) as mock_init, \
