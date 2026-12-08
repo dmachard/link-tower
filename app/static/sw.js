@@ -20,7 +20,25 @@ self.addEventListener('fetch', (event) => {
     const url = new URL(event.request.url);
 
     // Bypass Service Worker for API calls and non-GET requests
-    if (event.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/posters/')) {
+    if (event.request.method !== 'GET' || url.pathname.startsWith('/api/')) {
+        return;
+    }
+
+    // Cache-First for immutable posters (only cache HTTP 200 responses)
+    if (url.pathname.startsWith('/posters/')) {
+        event.respondWith(
+            caches.open(CACHE_NAME).then((cache) =>
+                cache.match(event.request).then((cached) => {
+                    if (cached) return cached;
+                    return fetch(event.request).then((networkResponse) => {
+                        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+                            cache.put(event.request, networkResponse.clone());
+                        }
+                        return networkResponse;
+                    });
+                })
+            )
+        );
         return;
     }
 

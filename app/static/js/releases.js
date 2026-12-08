@@ -801,7 +801,7 @@ const createPosterCard = (group, showCatBadge = true, sourceName = '') => {
             : `<span class="poster-badge-dead" title="${TRANSLATIONS[state.language].tab_dead_links || 'Liens morts'}">0</span>`);
 
     card.innerHTML = `
-        ${posterUrl ? `<img class="poster-img" src="${posterUrl}" loading="lazy" alt="">` : ''}
+        ${posterUrl ? `<img class="poster-img" src="${posterUrl}" decoding="async" alt="">` : ''}
         <div class="poster-top-badges">
             ${countBadgeHtml}
             ${(showCatBadge && catLabel) ? `<span class="poster-badge-cat cat-${group.category}"><i class="fas ${catIcon}"></i> ${catLabel}</span>` : ''}
@@ -824,6 +824,20 @@ const createPosterCard = (group, showCatBadge = true, sourceName = '') => {
             </div>
         `}
     `;
+
+    const imgEl = card.querySelector('.poster-img');
+    if (imgEl && posterUrl) {
+        let retries = 0;
+        const delays = [800, 2000, 4000];
+        imgEl.onerror = () => {
+            if (retries >= delays.length) return;
+            const delay = delays[retries++];
+            const sep = posterUrl.includes('?') ? '&' : '?';
+            setTimeout(() => {
+                imgEl.src = `${posterUrl}${sep}r=${retries}`;
+            }, delay);
+        };
+    }
 
     card.onclick = () => openReleaseModal(group, sourceName);
     return card;
