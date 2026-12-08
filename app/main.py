@@ -48,7 +48,10 @@ async def startup():
     from app.services.downloader import downloader_service
     asyncio.create_task(downloader_service.resume_active_downloads())
     
-    start_scheduler()
+    if settings.APP_ROLE != "web":
+        start_scheduler()
+    else:
+        print("[MAIN] APP_ROLE=web: scheduler disabled (handled by worker container).")
 
 import os
 os.makedirs(settings.POSTER_DIR, exist_ok=True)

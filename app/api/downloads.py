@@ -21,6 +21,7 @@ router = APIRouter()
 
 class DownloadRequest(BaseModel):
     urls: List[str]
+    is_auto: bool = False
 
 @router.get("/active-downloads")
 async def get_active_downloads():
@@ -560,7 +561,7 @@ async def trigger_download(request: DownloadRequest, background_tasks: Backgroun
     """
     Triggers download of one or more URLs via AllDebrid.
     """
-    background_tasks.add_task(run_download_task, request.urls, is_auto=False)
+    background_tasks.add_task(run_download_task, request.urls, is_auto=request.is_auto)
     return {"message": f"Started download of {len(request.urls)} links in background."}
 
 @router.get("/download-link")

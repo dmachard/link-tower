@@ -554,4 +554,57 @@ async def test_run_scrapers_serialized_by_scan_lock():
     assert events == ["start", "end", "start", "end"]
 
 
+@pytest.mark.asyncio
+async def test_startup_respects_app_role():
+    import app.main as main_mod
+
+    with patch.object(main_mod, "init_db", new_callable=AsyncMock), \
+         patch.object(main_mod, "start_scheduler") as mock_sched, \
+         patch("app.services.downloader.downloader_service.resume_active_downloads", new_callable=AsyncMock), \
+         patch.object(main_mod.settings, "APP_ROLE", "web"):
+        await main_mod.startup()
+        mock_sched.assert_not_called()
+
+    with patch.object(main_mod, "init_db", new_callable=AsyncMock), \
+         patch.object(main_mod, "start_scheduler") as mock_sched, \
+         patch("app.services.downloader.downloader_service.resume_active_downloads", new_callable=AsyncMock), \
+         patch.object(main_mod.settings, "APP_ROLE", "all"):
+        await main_mod.startup()
+        mock_sched.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_delegate_auto_download_posts_to_web():
+    from app.core.scheduler import _delegate_auto_download
+
+    mock_resp = MagicMock()
+    mock_resp.raise_for_status = MagicMock()
+    mock_client = AsyncMock()
+    mock_client.post = AsyncMock(return_value=mock_resp)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+
+    with patch("app.core.scheduler.settings.WEB_API_URL", "http://ddltower:8000"), \
+         patch("httpx.AsyncClient", return_value=mock_client):
+        await _delegate_auto_download(["https://hoster.com/file1"])
+
+    mock_client.post.assert_awaited_once_with(
+        "http://ddltower:8000/api/download",
+        json={"urls": ["https://hoster.com/file1"], "is_auto": True},
+    )
+
+
+@pytest.mark.asyncio
+async def test_worker_entrypoint_runs_init_and_scheduler():
+    import app.worker as worker_mod
+
+    with patch.object(worker_mod, "init_db", new_callable=AsyncMock) as mock_init, \
+         patch.object(worker_mod, "scheduler_loop", new_callable=AsyncMock) as mock_loop:
+        await worker_mod.run_worker()
+
+    mock_init.assert_awaited_once()
+    mock_loop.assert_awaited_once()
+
+
+
 

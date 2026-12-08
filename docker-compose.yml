@@ -23,7 +23,31 @@ services:
     environment:
       - NODE_NO_WARNINGS=1
       - TZ=Europe/Paris
+      - APP_ROLE=web
     depends_on:
+      - ddltower-browser
+    restart: always
+
+  ddltower-worker:
+    image: dmachard/ddl-tower:latest
+    build: .
+    user: "${UID:-1000}:${GID:-1000}"
+    group_add:
+      - ${DOCKER_GID:-983}
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - ddltower
+    environment:
+      - NODE_NO_WARNINGS=1
+      - TZ=Europe/Paris
+      - APP_ROLE=worker
+      - WEB_API_URL=http://ddltower:8000
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      - ddltower
       - ddltower-browser
     restart: always
 

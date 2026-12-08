@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     # App General Settings
     APP_NAME: str = _yaml_config.get("app_name", "DDL Tower")
     APP_VERSION: str = os.getenv("APP_VERSION", _detect_version())
+    APP_ROLE: str = os.getenv("APP_ROLE", "all").lower()
+    WEB_API_URL: str = os.getenv("WEB_API_URL", "").rstrip("/")
     DEBUG: bool = _yaml_config.get("debug", True)
     DEFAULT_LANGUAGE: str = _yaml_config.get("default_language", "fr")
     

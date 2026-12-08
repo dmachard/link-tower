@@ -21,10 +21,34 @@ services:
     environment:
       - NODE_NO_WARNINGS=1
       - TZ=Europe/Paris
+      - APP_ROLE=web
     networks:
       - ddltower
     command: [ "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload" ]
     depends_on:
+      - ddltower-browser
+    restart: always
+
+  ddltower-worker:
+    build: .
+    user: "${UID:-1000}:${GID:-1000}"
+    group_add:
+      - ${DOCKER_GID:-983}
+    volumes:
+      - ./app:/app/app
+      - ./data:/app/data
+      - ./config:/app/config
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - NODE_NO_WARNINGS=1
+      - TZ=Europe/Paris
+      - APP_ROLE=worker
+      - WEB_API_URL=http://ddltower:8000
+    networks:
+      - ddltower
+    command: [ "python", "-m", "app.worker" ]
+    depends_on:
+      - ddltower
       - ddltower-browser
     restart: always
 

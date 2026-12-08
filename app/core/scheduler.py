@@ -180,9 +180,13 @@ async def run_scraper(scraper):
                                         should_download = False
 
                             if should_download:
-                                from app.api.downloads import run_download_task
-                                # We run it in the background as a task to not block the scraper
-                                asyncio.create_task(run_download_task(links, is_auto=True))
+                                web_api = getattr(settings, "WEB_API_URL", "")
+                                if isinstance(web_api, str) and web_api:
+                                    asyncio.create_task(_delegate_auto_download(links))
+                                else:
+                                    from app.api.downloads import run_download_task
+                                    # We run it in the background as a task to not block the scraper
+                                    asyncio.create_task(run_download_task(links, is_auto=True))
 
                         if link_ids:
                             from app.core.link import schedule_old_links_recheck
@@ -209,18 +213,84 @@ async def post_scraping_flow():
         except Exception as e:
             print(f"[SCHEDULER] Error during auto-export: {e}")
 
+async def _delegate_auto_download(links: list):
+    """Delegate auto-download from worker container to web container so active_downloads stays visible in UI."""
+    import httpx
+    url = f"{settings.WEB_API_URL}/api/download"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(url, json={"urls": links, "is_auto": True})
+            resp.raise_for_status()
+            print(f"[SCHEDULER] Delegated auto-download ({len(links)} link(s)) to {url}")
+            return
+    except Exception as e:
+        print(f"[SCHEDULER] Failed to delegate auto-download to {url} ({e}), falling back locally.")
+    from app.api.downloads import run_download_task
+    await run_download_task(links, is_auto=True)
+
+
 _SCAN_LOCK: Optional[asyncio.Lock] = None
 _SCAN_LOCK_LOOP: Optional[asyncio.AbstractEventLoop] = None
 
 
-def get_scan_lock() -> asyncio.Lock:
-    """Global lock per event loop to serialize all scraping/scanning tasks 1 by 1."""
+class _CrossProcessScanLock:
+    """Serializes scans within the event loop and across web/worker containers via flock."""
+    def __init__(self, async_lock: asyncio.Lock):
+        self._async_lock = async_lock
+        self._fd = None
+
+    async def __aenter__(self):
+        await self._async_lock.acquire()
+        try:
+            self._fd = await asyncio.to_thread(self._acquire_flock)
+        except Exception:
+            self._async_lock.release()
+            raise
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        try:
+            if self._fd is not None:
+                fd, self._fd = self._fd, None
+                await asyncio.to_thread(self._release_flock, fd)
+        finally:
+            self._async_lock.release()
+
+    @staticmethod
+    def _acquire_flock():
+        try:
+            import fcntl
+            from pathlib import Path
+            lock_path = Path(settings.POSTER_DIR).parent / ".scan.lock"
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = open(lock_path, "w")
+            fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
+            return fd
+        except Exception:
+            return None
+
+    @staticmethod
+    def _release_flock(fd):
+        try:
+            import fcntl
+            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+        except Exception:
+            pass
+        finally:
+            try:
+                fd.close()
+            except Exception:
+                pass
+
+
+def get_scan_lock() -> _CrossProcessScanLock:
+    """Global lock per event loop (+ cross-process flock) to serialize scraping/scanning tasks 1 by 1."""
     global _SCAN_LOCK, _SCAN_LOCK_LOOP
     loop = asyncio.get_running_loop()
     if _SCAN_LOCK is None or _SCAN_LOCK_LOOP is not loop:
         _SCAN_LOCK = asyncio.Lock()
         _SCAN_LOCK_LOOP = loop
-    return _SCAN_LOCK
+    return _CrossProcessScanLock(_SCAN_LOCK)
 
 
 async def run_scrapers(source_name: str = None):
