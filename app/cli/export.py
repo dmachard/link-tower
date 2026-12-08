@@ -1,5 +1,6 @@
 import os
 import sys
+import asyncio
 import json
 import re
 import gzip
@@ -331,172 +332,152 @@ class ExportCommands:
         # 4. Generate & Save output files
         generated_files = []
         
+        def _write_gzip_db(path: str, payload: dict) -> bytes:
+            raw = json.dumps(payload, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+            compressed = gzip.compress(raw)
+            with open(path, 'wb') as f:
+                f.write(compressed)
+            return compressed
+
         if export_type in ("all", "data"):
             data_db_path = os.path.join(output_dir, "data.db.gz")
             keys = ['category', 'title', 'imdb_id', 'year', 'size', 'group', 'date_added', 'quality', 'resolution', 'codec', 'audio', 'season', 'episode', 'episode_name', 'channels', 'network', 'extra', 'filename', 'link_source', 'languages', 'v_quality', 'official_title', 'official_year', 'container']
-            rows = []
-            for item in merged_list:
-                row = [item.get(k) for k in keys]
-                rows.append(row)
-            explorer_db = {
-                "keys": keys,
-                "rows": rows
-            }
-            merged_json = json.dumps(explorer_db, separators=(',', ':'), ensure_ascii=False)
-            compressed_bytes = gzip.compress(merged_json.encode('utf-8'))
-            with open(data_db_path, 'wb') as f:
-                f.write(compressed_bytes)
+            rows = [[item.get(k) for k in keys] for item in merged_list]
+            compressed_bytes = await asyncio.to_thread(_write_gzip_db, data_db_path, {"keys": keys, "rows": rows})
             print(f"SUCCESS: Saved explorer database to: {data_db_path}")
             generated_files.append(("data.db.gz", compressed_bytes))
             
         if export_type in ("all", "stats"):
             stats_db_path = os.path.join(output_dir, "stats.db.gz")
             stats_keys = ['category', 'title', 'imdb_id', 'year', 'size', 'group', 'date_added', 'quality', 'resolution', 'codec', 'audio', 'v_quality', 'official_title', 'official_year']
-            stats_rows = []
-            for item in merged_list:
-                row = [item.get(k) for k in stats_keys]
-                stats_rows.append(row)
-            stats_db = {
-                "keys": stats_keys,
-                "rows": stats_rows
-            }
-            minimized_json = json.dumps(stats_db, separators=(',', ':'), ensure_ascii=False)
-            compressed_stats_bytes = gzip.compress(minimized_json.encode('utf-8'))
-            with open(stats_db_path, 'wb') as f:
-                f.write(compressed_stats_bytes)
+            stats_rows = [[item.get(k) for k in stats_keys] for item in merged_list]
+            compressed_stats_bytes = await asyncio.to_thread(_write_gzip_db, stats_db_path, {"keys": stats_keys, "rows": stats_rows})
             print(f"SUCCESS: Saved stats database to: {stats_db_path}")
             generated_files.append(("stats.db.gz", compressed_stats_bytes))
             
-        # 5. Remote git commit & push if enabled
+        # 5. Remote git commit & push if enabled (run in worker thread to avoid blocking event loop)
         if settings.GIT_ENABLED:
-            print("--- [GIT] Git Remote Sync Operations ---")
-            if not settings.GIT_REPO_URL:
-                print("ERROR: git.repo_url is not configured.")
-                return
-                
-            clone_dir = settings.GIT_CLONE_DIR
-            os.makedirs(clone_dir, exist_ok=True)
-            
-            # Setup repo
-            auth_url = get_authenticated_url(settings.GIT_REPO_URL, settings.GIT_USERNAME, settings.GIT_TOKEN)
-            git_dir = os.path.join(clone_dir, ".git")
-            if not os.path.exists(git_dir):
-                print(f"[GIT] Cloning default branch from remote...")
-                if os.path.exists(clone_dir) and os.listdir(clone_dir):
-                    print(f"[GIT] Cleaning clone directory {clone_dir}...")
-                    shutil.rmtree(clone_dir)
-                    os.makedirs(clone_dir, exist_ok=True)
-                run_git_cmd(["git", "clone", auth_url, "."], cwd=clone_dir)
-            else:
-                # Clean up any stale lock files from previous interrupted runs
-                for root, _, files in os.walk(git_dir):
-                    for file in files:
-                        if file.endswith(".lock"):
-                            lock_path = os.path.join(root, file)
-                            try:
-                                os.remove(lock_path)
-                                print(f"[GIT] Removed stale lock file: {lock_path}")
-                            except Exception as e:
-                                print(f"[GIT] Warning: could not remove {lock_path}: {e}")
+            def _sync_git():
+                print("--- [GIT] Git Remote Sync Operations ---")
+                if not settings.GIT_REPO_URL:
+                    print("ERROR: git.repo_url is not configured.")
+                    return
 
-                print(f"[GIT] Updating remote URL and fetching...")
-                run_git_cmd(["git", "remote", "set-url", "origin", auth_url], cwd=clone_dir)
-                run_git_cmd(["git", "fetch", "--prune", "origin"], cwd=clone_dir)
-                
-            # Config credentials in repo
-            if settings.GIT_USERNAME:
-                run_git_cmd(["git", "config", "user.name", settings.GIT_USERNAME], cwd=clone_dir)
-            if settings.GIT_EMAIL:
-                run_git_cmd(["git", "config", "user.email", settings.GIT_EMAIL], cwd=clone_dir)
-                
-            # Checkout or create branch
-            try:
-                # Check if remote branch exists
-                run_git_cmd(["git", "rev-parse", "--verify", f"origin/{settings.GIT_BRANCH}"], cwd=clone_dir)
-                # Orphan commit strategy: ignore existing branch state
-                pass
-            except Exception:
-                pass
+                clone_dir = settings.GIT_CLONE_DIR
+                os.makedirs(clone_dir, exist_ok=True)
 
-            # Create an orphan commit (no history) on the data branch.
-            # This ensures the branch always has exactly one commit → constant size.
-            # --orphan fails if we're currently ON that branch (can't delete the checked-out branch).
-            # Fix: detach HEAD first, then delete the local branch, then create the orphan.
-            print(f"[GIT] Creating orphan commit on branch '{settings.GIT_BRANCH}'...")
-            try:
-                run_git_cmd(["git", "checkout", "--detach"], cwd=clone_dir)
-            except Exception:
-                pass  # already detached or no commits yet, that's fine
-            try:
-                run_git_cmd(["git", "branch", "-D", settings.GIT_BRANCH], cwd=clone_dir)
-                print(f"[GIT] Deleted existing local branch '{settings.GIT_BRANCH}'.")
-            except Exception:
-                pass  # branch didn't exist locally, that's fine
-            run_git_cmd(["git", "checkout", "--orphan", settings.GIT_BRANCH], cwd=clone_dir)
+                # Setup repo
+                auth_url = get_authenticated_url(settings.GIT_REPO_URL, settings.GIT_USERNAME, settings.GIT_TOKEN)
+                git_dir = os.path.join(clone_dir, ".git")
+                if not os.path.exists(git_dir):
+                    print(f"[GIT] Cloning default branch from remote...")
+                    if os.path.exists(clone_dir) and os.listdir(clone_dir):
+                        print(f"[GIT] Cleaning clone directory {clone_dir}...")
+                        shutil.rmtree(clone_dir)
+                        os.makedirs(clone_dir, exist_ok=True)
+                    run_git_cmd(["git", "clone", auth_url, "."], cwd=clone_dir)
+                else:
+                    # Clean up any stale lock files from previous interrupted runs
+                    for root, _, files in os.walk(git_dir):
+                        for file in files:
+                            if file.endswith(".lock"):
+                                lock_path = os.path.join(root, file)
+                                try:
+                                    os.remove(lock_path)
+                                    print(f"[GIT] Removed stale lock file: {lock_path}")
+                                except Exception as e:
+                                    print(f"[GIT] Warning: could not remove {lock_path}: {e}")
 
-            # Stage only the files we want to export (clean working tree first)
-            run_git_cmd(["git", "rm", "-rf", "--cached", "."], cwd=clone_dir)
+                    print(f"[GIT] Updating remote URL and fetching...")
+                    run_git_cmd(["git", "remote", "set-url", "origin", auth_url], cwd=clone_dir)
+                    run_git_cmd(["git", "fetch", "--prune", "origin"], cwd=clone_dir)
 
-            # Find the best target directory in repo to place the files
-            git_target_dir = clone_dir
-            if os.path.isdir(os.path.join(clone_dir, "web", "data")):
-                git_target_dir = os.path.join(clone_dir, "web", "data")
-            elif os.path.isdir(os.path.join(clone_dir, "data")):
-                git_target_dir = os.path.join(clone_dir, "data")
+                # Config credentials in repo
+                if settings.GIT_USERNAME:
+                    run_git_cmd(["git", "config", "user.name", settings.GIT_USERNAME], cwd=clone_dir)
+                if settings.GIT_EMAIL:
+                    run_git_cmd(["git", "config", "user.email", settings.GIT_EMAIL], cwd=clone_dir)
 
-            print(f"[GIT] Copying files to: {git_target_dir}")
-            os.makedirs(git_target_dir, exist_ok=True)
-
-            files_added = []
-            for fname, fbytes in generated_files:
-                # Filter files based on git export type if specified
-                if settings.GIT_EXPORT_TYPE == "stats" and fname != "stats.db.gz":
-                    print(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is stats)")
-                    continue
-                if settings.GIT_EXPORT_TYPE == "data" and fname != "data.db.gz":
-                    print(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is data)")
-                    continue
-
-                git_file_path = os.path.join(git_target_dir, fname)
-                with open(git_file_path, "wb") as f:
-                    f.write(fbytes)
-                rel_git_path = os.path.relpath(git_file_path, clone_dir)
-                run_git_cmd(["git", "add", rel_git_path], cwd=clone_dir)
-                files_added.append(fname)
-
-            if files_added:
-                print("[GIT] Committing orphan snapshot...")
-                timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                run_git_cmd(["git", "commit", "-m", f"update data: {timestamp}"], cwd=clone_dir)
-                print("[GIT] Force-pushing orphan commit to remote (single-commit branch)...")
-                run_git_cmd(["git", "push", "origin", settings.GIT_BRANCH, "--force"], cwd=clone_dir)
-                print("[GIT] Push completed successfully!")
-
-                # --- Update CHANGELOG.md on main branch to trigger Github Actions ---
-                print("[GIT] Updating CHANGELOG.md on main branch to trigger workflow...")
+                # Checkout or create branch
                 try:
-                    run_git_cmd(["git", "fetch", "origin", "main"], cwd=clone_dir)
-                    run_git_cmd(["git", "checkout", "-f", "main"], cwd=clone_dir)
-                    run_git_cmd(["git", "pull", "origin", "main"], cwd=clone_dir)
-                    
-                    changelog_path = os.path.join(clone_dir, "CHANGELOG.md")
-                    new_entry = f"## Mise à jour automatique\n- **Date :** {timestamp}\n- **Entrées totales :** {len(merged_list)}\n\n"
-                    
-                    if os.path.exists(changelog_path):
-                        with open(changelog_path, "r", encoding="utf-8") as f:
-                            existing_content = f.read()
-                    else:
-                        existing_content = "# Historique des mises à jour\n\n"
-                        
-                    with open(changelog_path, "w", encoding="utf-8") as f:
-                        f.write(new_entry + existing_content)
-                        
-                    run_git_cmd(["git", "add", "CHANGELOG.md"], cwd=clone_dir)
-                    run_git_cmd(["git", "commit", "-m", f"docs: update changelog {timestamp}"], cwd=clone_dir)
-                    run_git_cmd(["git", "push", "origin", "main"], cwd=clone_dir)
-                    print("[GIT] CHANGELOG.md updated and pushed to main branch successfully!")
-                except Exception as e:
-                    print(f"[GIT] Warning: Failed to update CHANGELOG.md on main branch: {e}")
+                    run_git_cmd(["git", "rev-parse", "--verify", f"origin/{settings.GIT_BRANCH}"], cwd=clone_dir)
+                except Exception:
+                    pass
 
-            else:
-                print("[GIT] No files to export, skipping commit.")
+                # Create an orphan commit (no history) on the data branch.
+                print(f"[GIT] Creating orphan commit on branch '{settings.GIT_BRANCH}'...")
+                try:
+                    run_git_cmd(["git", "checkout", "--detach"], cwd=clone_dir)
+                except Exception:
+                    pass
+                try:
+                    run_git_cmd(["git", "branch", "-D", settings.GIT_BRANCH], cwd=clone_dir)
+                    print(f"[GIT] Deleted existing local branch '{settings.GIT_BRANCH}'.")
+                except Exception:
+                    pass
+                run_git_cmd(["git", "checkout", "--orphan", settings.GIT_BRANCH], cwd=clone_dir)
+
+                # Stage only the files we want to export (clean working tree first)
+                run_git_cmd(["git", "rm", "-rf", "--cached", "."], cwd=clone_dir)
+
+                git_target_dir = clone_dir
+                if os.path.isdir(os.path.join(clone_dir, "web", "data")):
+                    git_target_dir = os.path.join(clone_dir, "web", "data")
+                elif os.path.isdir(os.path.join(clone_dir, "data")):
+                    git_target_dir = os.path.join(clone_dir, "data")
+
+                print(f"[GIT] Copying files to: {git_target_dir}")
+                os.makedirs(git_target_dir, exist_ok=True)
+
+                files_added = []
+                for fname, fbytes in generated_files:
+                    if settings.GIT_EXPORT_TYPE == "stats" and fname != "stats.db.gz":
+                        print(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is stats)")
+                        continue
+                    if settings.GIT_EXPORT_TYPE == "data" and fname != "data.db.gz":
+                        print(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is data)")
+                        continue
+
+                    git_file_path = os.path.join(git_target_dir, fname)
+                    with open(git_file_path, "wb") as f:
+                        f.write(fbytes)
+                    rel_git_path = os.path.relpath(git_file_path, clone_dir)
+                    run_git_cmd(["git", "add", rel_git_path], cwd=clone_dir)
+                    files_added.append(fname)
+
+                if files_added:
+                    print("[GIT] Committing orphan snapshot...")
+                    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    run_git_cmd(["git", "commit", "-m", f"update data: {timestamp}"], cwd=clone_dir)
+                    print("[GIT] Force-pushing orphan commit to remote (single-commit branch)...")
+                    run_git_cmd(["git", "push", "origin", settings.GIT_BRANCH, "--force"], cwd=clone_dir)
+                    print("[GIT] Push completed successfully!")
+
+                    print("[GIT] Updating CHANGELOG.md on main branch to trigger workflow...")
+                    try:
+                        run_git_cmd(["git", "fetch", "origin", "main"], cwd=clone_dir)
+                        run_git_cmd(["git", "checkout", "-f", "main"], cwd=clone_dir)
+                        run_git_cmd(["git", "pull", "origin", "main"], cwd=clone_dir)
+
+                        changelog_path = os.path.join(clone_dir, "CHANGELOG.md")
+                        new_entry = f"## Mise à jour automatique\n- **Date :** {timestamp}\n- **Entrées totales :** {len(merged_list)}\n\n"
+
+                        if os.path.exists(changelog_path):
+                            with open(changelog_path, "r", encoding="utf-8") as f:
+                                existing_content = f.read()
+                        else:
+                            existing_content = "# Historique des mises à jour\n\n"
+
+                        with open(changelog_path, "w", encoding="utf-8") as f:
+                            f.write(new_entry + existing_content)
+
+                        run_git_cmd(["git", "add", "CHANGELOG.md"], cwd=clone_dir)
+                        run_git_cmd(["git", "commit", "-m", f"docs: update changelog {timestamp}"], cwd=clone_dir)
+                        run_git_cmd(["git", "push", "origin", "main"], cwd=clone_dir)
+                        print("[GIT] CHANGELOG.md updated and pushed to main branch successfully!")
+                    except Exception as e:
+                        print(f"[GIT] Warning: Failed to update CHANGELOG.md on main branch: {e}")
+                else:
+                    print("[GIT] No files to export, skipping commit.")
+
+            await asyncio.to_thread(_sync_git)

@@ -209,7 +209,8 @@ class ExtractionService:
         try:
             await asyncio.to_thread(_unzip)
             print(f"[EXTRACTION] Successfully extracted ZIP {path.name}")
-            promoted_files = self._cleanup_and_promote(
+            promoted_files = await asyncio.to_thread(
+                self._cleanup_and_promote,
                 dest_dir=dest_dir,
                 archive_parts=[str(path)],
                 parent_dir=path.parent,
@@ -258,7 +259,8 @@ class ExtractionService:
             if proc.returncode == 0:
                 print(f"[EXTRACTION] Successfully extracted {path.name}")
                 parts = self.get_rar_parts(file_path)
-                promoted_files = self._cleanup_and_promote(
+                promoted_files = await asyncio.to_thread(
+                    self._cleanup_and_promote,
                     dest_dir=dest_dir,
                     archive_parts=parts,
                     parent_dir=path.parent,

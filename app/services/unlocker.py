@@ -58,7 +58,7 @@ class LinkUnlocker:
 
             screenshot_bytes = await page.screenshot()
             last_screenshot_bytes = screenshot_bytes
-            match = find_template(screenshot_bytes, template_path, min_confidence)
+            match = await asyncio.to_thread(find_template, screenshot_bytes, template_path, min_confidence)
             last_match = match
 
             print(
@@ -70,7 +70,8 @@ class LinkUnlocker:
                 cx, cy = match.center
                 print(f"[UNLOCKER] Template found, clicking at ({cx}, {cy})...")
                 try:
-                    save_debug_match(
+                    await asyncio.to_thread(
+                        save_debug_match,
                         screenshot_bytes, match, "data/error_dumps/template_success.png"
                     )
                 except Exception as dump_err:
@@ -83,7 +84,8 @@ class LinkUnlocker:
         # Save a debug dump of the last attempt so the miss can be diagnosed.
         if last_match is not None and last_screenshot_bytes is not None:
             try:
-                save_debug_match(
+                await asyncio.to_thread(
+                    save_debug_match,
                     last_screenshot_bytes, last_match, "data/error_dumps/template_miss.png"
                 )
             except Exception as dump_err:

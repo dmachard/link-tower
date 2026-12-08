@@ -880,7 +880,10 @@ class DownloaderService:
                           print(f"[DOWNLOADER] Error fetching old versions: {e}")
                           
                      from app.services.library_service import library_service
-                     library_service.organize_file(str(file_path), category, title=title, year=year, season=season, episode=episode, old_filenames=old_filenames)
+                     await asyncio.to_thread(
+                         library_service.organize_file,
+                         str(file_path), category, title=title, year=year, season=season, episode=episode, old_filenames=old_filenames
+                     )
 
             # Record in history
             try:
