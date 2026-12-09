@@ -101,43 +101,83 @@ async def get_sources_dashboard(db: AsyncSession = Depends(get_db)):
     res_stats = await db.execute(source_stats_stmt)
     db_stats = {r.source_name: {"count": r.count, "last_checked": r.last_checked} for r in res_stats.all()}
 
+    target_names = [
+        n for n in sorted(set(configured_sources.keys()) | set(db_stats.keys()))
+        if n and n != "Unknown"
+    ]
+    if not target_names:
+        payload = {"sources": []}
+        _STATS_CACHE["dashboard"] = (time.monotonic(), payload)
+        return payload
+
+    # Batch 1: latest DownloadLink per source_name via window function (eliminates N+1)
+    dl_ranked = select(
+        DownloadLink.source_name,
+        DownloadLink.title,
+        DownloadLink.source_url,
+        DownloadLink.last_checked,
+        func.row_number().over(
+            partition_by=DownloadLink.source_name,
+            order_by=DownloadLink.last_checked.desc(),
+        ).label("rn"),
+    ).where(DownloadLink.source_name.in_(target_names)).subquery()
+    latest_links = {
+        r.source_name: r
+        for r in (await db.execute(select(dl_ranked).where(dl_ranked.c.rn == 1))).all()
+    }
+
+    # Batch 2: latest ScrapedURL per source_name
+    su_ranked = select(
+        ScrapedURL.source_name,
+        ScrapedURL.last_scraped,
+        ScrapedURL.status,
+        func.row_number().over(
+            partition_by=ScrapedURL.source_name,
+            order_by=ScrapedURL.last_scraped.desc(),
+        ).label("rn"),
+    ).where(ScrapedURL.source_name.in_(target_names)).subquery()
+    latest_scans = {
+        r.source_name: r
+        for r in (await db.execute(select(su_ranked).where(su_ranked.c.rn == 1))).all()
+    }
+
+    # Batch 3: fallback real entry URLs for sources missing an explicit HTTP entry_url
+    entry_urls = {name: get_source_entry_url(name) for name in target_names}
+    missing_url_names = [n for n, u in entry_urls.items() if not u or u.startswith("source:")]
+    fallback_urls = {}
+    if missing_url_names:
+        url_ranked = select(
+            ScrapedURL.source_name,
+            ScrapedURL.url,
+            func.row_number().over(
+                partition_by=ScrapedURL.source_name,
+                order_by=ScrapedURL.last_scraped.desc(),
+            ).label("rn"),
+        ).where(
+            ScrapedURL.source_name.in_(missing_url_names),
+            ~ScrapedURL.url.like("source:%"),
+        ).subquery()
+        fallback_urls = {
+            r.source_name: r.url
+            for r in (await db.execute(select(url_ranked.c.source_name, url_ranked.c.url).where(url_ranked.c.rn == 1))).all()
+        }
+
     sources_dashboard = []
-    all_names = sorted(set(configured_sources.keys()) | set(db_stats.keys()))
-
-    for name in all_names:
-        if name == "Unknown" or not name:
-            continue
-
-        entry_url = get_source_entry_url(name)
-        if not entry_url or entry_url.startswith("source:"):
-            last_scraped_stmt = (
-                select(ScrapedURL.url)
-                .where(ScrapedURL.source_name == name, ~ScrapedURL.url.like("source:%"))
-                .order_by(ScrapedURL.last_scraped.desc())
-                .limit(1)
-            )
-            db_url = (await db.execute(last_scraped_stmt)).scalar()
-            if db_url:
-                entry_url = db_url
-
-        last_link = (await db.execute(
-            select(DownloadLink).where(DownloadLink.source_name == name).order_by(DownloadLink.last_checked.desc()).limit(1)
-        )).scalar()
-
-        last_scan = (await db.execute(
-            select(ScrapedURL).where(ScrapedURL.source_name == name).order_by(ScrapedURL.last_scraped.desc()).limit(1)
-        )).scalar()
+    for name in target_names:
+        entry_url = fallback_urls.get(name) or entry_urls.get(name)
+        last_link = latest_links.get(name)
+        last_scan = latest_scans.get(name)
 
         sources_dashboard.append({
             "name": name,
             "entry_url": entry_url,
             "total_items": db_stats.get(name, {}).get("count", 0),
-            "last_scan": last_scan.last_scraped.isoformat() if last_scan else None,
+            "last_scan": last_scan.last_scraped.isoformat() if last_scan and last_scan.last_scraped else None,
             "last_status": last_scan.status if last_scan else "unknown",
             "last_item": {
-                "title": last_link.title if last_link else None,
-                "url": last_link.source_url if last_link else None,
-                "date": last_link.last_checked.isoformat() if last_link else None,
+                "title": last_link.title,
+                "url": last_link.source_url,
+                "date": last_link.last_checked.isoformat() if last_link.last_checked else None,
             } if last_link else None,
         })
 

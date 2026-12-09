@@ -358,3 +358,65 @@ async def test_release_detail_works_for_local_imdb_id_with_year_mismatch():
     finally:
         await engine.dispose()
 
+
+@pytest.mark.asyncio
+async def test_batch_queries_eliminate_n_plus_one():
+    from sqlalchemy import event
+    from app.api.stats import get_sources_dashboard, _STATS_CACHE
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        Session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with Session() as async_db:
+            now = datetime.now(timezone.utc)
+            for i in range(15):
+                src = f"Source_{i % 5}"
+                is_local = (i % 3 == 0)
+                imdb_id = f"local_item_{i}" if is_local else f"tt99000{i:02d}"
+                if not is_local:
+                    async_db.add(MediaMetadata(imdb_id=imdb_id, official_title=f"Movie {i}", year=2025))
+                async_db.add(ScrapedURL(url=f"https://src{i % 5}.test/p{i}", source_name=src, last_scraped=now))
+                async_db.add(DownloadLink(
+                    url=f"https://1f.test/b/{i}",
+                    hoster="1fichier",
+                    status="alive",
+                    filename=f"Movie.{i}.2025.1080p.mkv",
+                    title=f"Movie {i}",
+                    year=2025,
+                    category="movie",
+                    resolution="1080p",
+                    source_name=src,
+                    last_checked=now,
+                    imdb_id=imdb_id,
+                ))
+            await async_db.commit()
+
+            sql_count = 0
+
+            def _count_queries(_conn, _cursor, statement, *_args):
+                nonlocal sql_count
+                if statement.lstrip().upper().startswith("SELECT"):
+                    sql_count += 1
+
+            event.listen(engine.sync_engine, "before_cursor_execute", _count_queries)
+            try:
+                res = await ReleaseService.get_grouped_releases(async_db, page=1, limit=20)
+                assert len(res["items"]) == 15
+                assert all(item["count"] == 1 for item in res["items"])
+                # Threshold (1) + count (1) + groups (1) + batch links (1) <= 5 queries (instead of 15 + 4 = 19)
+                assert sql_count <= 5, f"Expected batched queries <= 5, got {sql_count}"
+
+                sql_count = 0
+                _STATS_CACHE.clear()
+                dash = await get_sources_dashboard(db=async_db)
+                assert len(dash["sources"]) >= 5
+                # Constant <= 4 queries regardless of source count (instead of 1 + 3*N)
+                assert sql_count <= 4, f"Expected dashboard queries <= 4, got {sql_count}"
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", _count_queries)
+    finally:
+        await engine.dispose()
+
+

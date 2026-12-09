@@ -1,4 +1,5 @@
 import asyncio
+import os
 import shutil
 from typing import List
 from pathlib import Path
@@ -59,66 +60,80 @@ async def resume_active_download(group_name: str):
     await downloader_service.resume_group(group_name)
     return {"status": "success"}
 
-@router.get("/downloads")
-async def get_downloads(db: AsyncSession = Depends(get_db)):
-    """
-    Lists completed downloads from DownloadHistory and current download directory.
-    """
-    files_dict = {}
+def _scan_dir_sizes(dir_path: Path, recursive_one_level: bool = False) -> dict[str, tuple[int, float]]:
+    """Single-pass directory size/mtime index via os.scandir to avoid O(N*M) stat syscalls."""
+    sizes: dict[str, tuple[int, float]] = {}
+    if not dir_path.exists():
+        return sizes
+    try:
+        with os.scandir(dir_path) as it:
+            for entry in it:
+                try:
+                    if entry.is_file():
+                        st = entry.stat()
+                        sizes[entry.name] = (st.st_size, st.st_mtime)
+                    elif recursive_one_level and entry.is_dir():
+                        with os.scandir(entry.path) as sub_it:
+                            for sub in sub_it:
+                                try:
+                                    if sub.is_file():
+                                        st = sub.stat()
+                                        sizes.setdefault(sub.name, (st.st_size, st.st_mtime))
+                                except OSError:
+                                    continue
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return sizes
 
-    # 1. From database history (completed downloads)
-    stmt = select(DownloadHistory).order_by(DownloadHistory.download_date.desc()).limit(200)
-    result = await db.execute(stmt)
-    history_items = result.scalars().all()
 
-    for h in history_items:
-        if not h.filename or h.filename in files_dict:
+def _build_downloads_list(history_snapshots: list[tuple[str, datetime | None]]) -> list[dict]:
+    files_dict: dict[str, dict] = {}
+    dl_dir = Path(settings.DOWNLOAD_DIR)
+    dl_index = _scan_dir_sizes(dl_dir)
+    movies_index = _scan_dir_sizes(library_service.movies_dir)
+    series_index = _scan_dir_sizes(library_service.series_dir, recursive_one_level=True)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for fname, dl_date in history_snapshots:
+        if not fname or fname in files_dict:
             continue
-
-        file_path = Path(settings.DOWNLOAD_DIR) / h.filename
-        if not file_path.exists():
-            file_path = library_service.find_in_library(h.filename)
-
-        size_bytes = 0
-        if file_path and file_path.exists():
-            try:
-                size_bytes = file_path.stat().st_size
-            except OSError:
-                pass
-
-        mod_time = h.download_date.isoformat() if h.download_date else datetime.now(timezone.utc).isoformat()
-        files_dict[h.filename] = {
-            "name": h.filename,
+        info = dl_index.get(fname) or movies_index.get(fname) or series_index.get(fname)
+        size_bytes = info[0] if info else 0
+        files_dict[fname] = {
+            "name": fname,
             "is_dir": False,
             "size": format_size(size_bytes),
             "size_bytes": size_bytes,
-            "modified": mod_time
+            "modified": dl_date.isoformat() if dl_date else now_iso,
         }
 
-    # 2. From download directory (files in-transit, YouTube, unorganized, etc.)
-    download_dir = Path(settings.DOWNLOAD_DIR)
-    if download_dir.exists():
-        for item in download_dir.iterdir():
-            if item.name in files_dict:
-                continue
-            try:
-                if item.is_dir():
-                    continue
-                if item.suffix.lower() not in settings.VIDEO_EXTENSIONS:
-                    continue
-                stats = item.stat()
-                files_dict[item.name] = {
-                    "name": item.name,
-                    "is_dir": False,
-                    "size": format_size(stats.st_size),
-                    "size_bytes": stats.st_size,
-                    "modified": datetime.fromtimestamp(stats.st_mtime, tz=timezone.utc).isoformat()
-                }
-            except (FileNotFoundError, OSError):
-                continue
+    video_exts = tuple(e.lower() for e in settings.VIDEO_EXTENSIONS)
+    for fname, (size_bytes, mtime) in dl_index.items():
+        if fname in files_dict or not fname.lower().endswith(video_exts):
+            continue
+        files_dict[fname] = {
+            "name": fname,
+            "is_dir": False,
+            "size": format_size(size_bytes),
+            "size_bytes": size_bytes,
+            "modified": datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(),
+        }
 
-    # Sort by date desc
     return sorted(files_dict.values(), key=lambda x: x["modified"], reverse=True)
+
+
+@router.get("/downloads")
+async def get_downloads(db: AsyncSession = Depends(get_db)):
+    """Lists completed downloads from DownloadHistory and current download directory without blocking the event loop."""
+    stmt = (
+        select(DownloadHistory.filename, DownloadHistory.download_date)
+        .order_by(DownloadHistory.download_date.desc())
+        .limit(200)
+    )
+    history_rows = [(r[0], r[1]) for r in (await db.execute(stmt)).all()]
+    return await asyncio.to_thread(_build_downloads_list, history_rows)
 
 @router.delete("/downloads")
 async def clear_all_downloads(db: AsyncSession = Depends(get_db)):

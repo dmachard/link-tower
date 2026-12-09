@@ -31,7 +31,7 @@ const createPosterCard = (group, showCatBadge = true, sourceName = '') => {
             : `<span class="poster-badge-dead" title="${TRANSLATIONS[state.language].tab_dead_links || 'Liens morts'}">0</span>`);
 
     card.innerHTML = `
-        ${posterUrl ? `<img class="poster-img" src="${posterUrl}" decoding="async" alt="">` : ''}
+        ${posterUrl ? `<img class="poster-img" src="${posterUrl}" loading="lazy" decoding="async" alt="">` : ''}
         <div class="poster-top-badges">
             ${countBadgeHtml}
             ${(showCatBadge && catLabel) ? `<span class="poster-badge-cat cat-${group.category}"><i class="fas ${catIcon}"></i> ${catLabel}</span>` : ''}

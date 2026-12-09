@@ -61,11 +61,22 @@ export const fetchData = async (view) => {
     }
 };
 
+const updateDownloadCounters = () => {
+    const activeCount = Object.keys(state.downloads.active || {}).length;
+    const diskCount = (state.downloads.items || []).filter(f => !state.downloads.active?.[f.name]).length;
+    const totalDownloads = diskCount + activeCount;
+
+    const countEl = document.getElementById('count-downloads');
+    if (countEl) countEl.textContent = totalDownloads;
+    const mobCountEl = document.getElementById('mobile-count-downloads');
+    if (mobCountEl) mobCountEl.textContent = totalDownloads;
+};
+
 export const fetchDownloads = async () => {
     try {
         const [filesRes, activeRes] = await Promise.all([
             fetch('/api/downloads'),
-            fetch('/api/active-downloads')
+            fetch('/api/active-downloads'),
         ]);
 
         const files = filesRes.ok ? await filesRes.json() : [];
@@ -73,21 +84,40 @@ export const fetchDownloads = async () => {
 
         state.downloads.items = Array.isArray(files) ? files : [];
         state.downloads.active = (active && !active.detail) ? active : {};
-
-        const activeCount = Object.keys(state.downloads.active).length;
-        const diskCount = state.downloads.items.filter(f => !state.downloads.active[f.name]).length;
-
-        const totalDownloads = diskCount + activeCount;
-        const countEl = document.getElementById('count-downloads');
-        if (countEl) countEl.textContent = totalDownloads;
-        const mobCountEl = document.getElementById('mobile-count-downloads');
-        if (mobCountEl) mobCountEl.textContent = totalDownloads;
+        updateDownloadCounters();
 
         if (state.currentView === 'downloads') {
             renderDownloads(state.downloads.items);
         }
     } catch (err) {
         console.error('Error fetching downloads:', err);
+    }
+};
+
+export const fetchActiveDownloads = async () => {
+    try {
+        const prevKeys = Object.keys(state.downloads.active || {});
+        const activeRes = await fetch('/api/active-downloads');
+        if (!activeRes.ok) return;
+
+        const active = await activeRes.json();
+        const nextActive = (active && !active.detail) ? active : {};
+        const nextKeys = Object.keys(nextActive);
+        state.downloads.active = nextActive;
+
+        // Only hit /api/downloads (SQL + disk scan) when an active group finished and left the active map
+        const groupFinished = prevKeys.some(k => !nextActive[k]);
+        if (groupFinished) {
+            await fetchDownloads();
+            return;
+        }
+
+        updateDownloadCounters();
+        if (state.currentView === 'downloads') {
+            renderDownloads(state.downloads.items);
+        }
+    } catch (err) {
+        console.error('Error polling active downloads:', err);
     }
 };
 

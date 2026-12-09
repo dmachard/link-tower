@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 from fastapi import FastAPI, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -12,6 +13,7 @@ from app.core.config import settings
 from app.core.scheduler import start_scheduler
 from app.db.database import init_db
 from app.services import downloader
+from app.services.tmdb import tmdb_service
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(
@@ -35,10 +37,14 @@ async def startup() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     await startup()
-    yield
+    try:
+        yield
+    finally:
+        await tmdb_service.aclose()
 
 
 app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 def _resolve_allowed_origin(request: Request) -> str | None:

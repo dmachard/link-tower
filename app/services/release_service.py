@@ -217,21 +217,44 @@ class ReleaseService:
         return len(sigs), sum(1 for v in sigs.values() if v)
 
     @staticmethod
-    async def _fetch_group_links(db: AsyncSession, g_imdb, g_lower_title, g_year, g_cat):
-        if g_imdb and not g_imdb.startswith("local"):
-            rel_stmt = select(DownloadLink).where(
-                DownloadLink.imdb_id == g_imdb,
-                DownloadLink.status.in_(["alive", "dead"]),
-            )
-        else:
-            rel_stmt = select(DownloadLink).where(
-                func.lower(DownloadLink.title) == g_lower_title,
-                DownloadLink.status.in_(["alive", "dead"]),
-                DownloadLink.year == g_year if g_year is not None else DownloadLink.year == None,
-                DownloadLink.category == g_cat if g_cat else DownloadLink.category == None,
-            )
-        rel_stmt = rel_stmt.order_by(func.coalesce(DownloadLink.created_at, DownloadLink.last_checked).desc())
-        return (await db.execute(rel_stmt)).scalars().all()
+    def _is_real_imdb(imdb_id: Optional[str]) -> bool:
+        return bool(imdb_id) and not str(imdb_id).startswith("local")
+
+    @staticmethod
+    async def _fetch_groups_links_batch(db: AsyncSession, groups: list) -> tuple[dict, dict]:
+        """Fetches all links for a page of release groups in a single SQL query (eliminates N+1)."""
+        real_imdbs = {g[12] for g in groups if g[1] and ReleaseService._is_real_imdb(g[12])}
+        fallback_keys = {
+            (g[0], g[2], g[3])
+            for g in groups
+            if g[1] and not ReleaseService._is_real_imdb(g[12])
+        }
+        fallback_titles = {k[0] for k in fallback_keys if k[0]}
+
+        conds = []
+        if real_imdbs:
+            conds.append(DownloadLink.imdb_id.in_(real_imdbs))
+        if fallback_titles:
+            conds.append(func.lower(DownloadLink.title).in_(fallback_titles))
+        if not conds:
+            return {}, {}
+
+        stmt = (
+            select(DownloadLink)
+            .where(DownloadLink.status.in_(["alive", "dead"]), or_(*conds))
+            .order_by(func.coalesce(DownloadLink.created_at, DownloadLink.last_checked).desc())
+        )
+        all_links = (await db.execute(stmt)).scalars().all()
+
+        by_imdb: dict[str, list] = {}
+        by_fallback: dict[tuple, list] = {}
+        for link in all_links:
+            if link.imdb_id in real_imdbs:
+                by_imdb.setdefault(link.imdb_id, []).append(link)
+            fb_key = ((link.title or "").lower(), link.year, link.category)
+            if fb_key in fallback_keys:
+                by_fallback.setdefault(fb_key, []).append(link)
+        return by_imdb, by_fallback
 
     @staticmethod
     async def get_grouped_releases(
@@ -305,6 +328,7 @@ class ReleaseService:
         stmt = stmt.order_by(func.max(func.coalesce(DownloadLink.created_at, DownloadLink.last_checked)).desc())
         stmt = stmt.offset((page - 1) * limit).limit(limit)
         groups = (await db.execute(stmt)).all()
+        by_imdb, by_fallback = await ReleaseService._fetch_groups_links_batch(db, groups) if groups else ({}, {})
 
         items = []
         for g in groups:
@@ -312,7 +336,10 @@ class ReleaseService:
             if not g_title:
                 continue
 
-            releases = await ReleaseService._fetch_group_links(db, g_imdb, g_lower_title, g_year, g_cat)
+            if ReleaseService._is_real_imdb(g_imdb):
+                releases = by_imdb.get(g_imdb, [])
+            else:
+                releases = by_fallback.get((g_lower_title, g_year, g_cat), [])
             resolutions_map, card_count = ReleaseService._format_group_releases(releases, novelty_threshold)
 
             if source:

@@ -1,6 +1,6 @@
 import { state } from './js/state.js';
 import { debounce } from './js/helpers.js';
-import { fetchData, fetchDownloads, fetchStats, fetchConfig, fetchSources, fetchYears, fetchNetworks, fetchErrors } from './js/api.js';
+import { fetchData, fetchDownloads, fetchActiveDownloads, fetchStats, fetchConfig, fetchSources, fetchYears, fetchNetworks, fetchErrors } from './js/api.js';
 import { loadFilters, updateTagsUI, handleTagClick, initCustomSelect } from './js/filters.js';
 import { setLanguage } from './js/i18n.js';
 import { initModals } from './js/modals.js';
@@ -149,9 +149,23 @@ document.addEventListener('DOMContentLoaded', () => {
     initModals();
 
     // ── Initial Data Load with Splash Progress ────────────────────────────────
-    splash.init(5); // 5 steps: config, releases, downloads, errors, stats
+    splash.init(2); // Critical path only: config + initial Explorer releases
 
+    setLanguage(initialLang);
     ['releases'].forEach(v => { loadFilters(v); updateTagsUI(`filter-tags-${v}`, state[v]); });
+
+    const scheduleBackgroundPrefetch = () => {
+        const run = () => {
+            fetchDownloads();
+            fetchErrors();
+            fetchStats();
+        };
+        if ('requestIdleCallback' in window) {
+            window.requestIdleCallback(run, { timeout: 1500 });
+        } else {
+            setTimeout(run, 150);
+        }
+    };
 
     const initApp = async () => {
         try {
@@ -164,22 +178,23 @@ document.addEventListener('DOMContentLoaded', () => {
             splash.step('config');
 
             const savedLang = localStorage.getItem('ddlt_lang');
-            setLanguage(savedLang || cfg.default_language || 'fr');
+            const targetLang = savedLang || cfg.default_language || 'fr';
+            if (targetLang !== state.language) {
+                setLanguage(targetLang);
+            }
             fetchSources(loadFilters, updateTagsUI);
             fetchYears(loadFilters, updateTagsUI);
             fetchNetworks(loadFilters, updateTagsUI);
         } catch (err) {
             console.error('Failed to load init config:', err);
-            setLanguage('fr');
             splash.step('configDefault');
         }
     };
 
-    // Launch all fetches in parallel, track progress (finally ensures step advances even on failure)
-    Promise.resolve(fetchData('releases')).finally(() => splash.step('releases'));
-    Promise.resolve(fetchDownloads()).finally(() => splash.step('downloads'));
-    Promise.resolve(fetchErrors()).finally(() => splash.step('errors'));
-    Promise.resolve(fetchStats()).finally(() => splash.step('stats'));
+    Promise.resolve(fetchData('releases')).finally(() => {
+        splash.step('releases');
+        scheduleBackgroundPrefetch();
+    });
     initApp();
 
     // ── Service Worker Registration (PWA) ─────────────────────────────────────
@@ -199,7 +214,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // ── Polling Intervals ─────────────────────────────────────────────────────
     setInterval(() => {
         const hasActive = state.downloads.active && Object.keys(state.downloads.active).length > 0;
-        if (hasActive && state.currentView === 'downloads' && document.visibilityState === 'visible') fetchDownloads();
+        if (hasActive && state.currentView === 'downloads' && document.visibilityState === 'visible') fetchActiveDownloads();
     }, 2000);
 });
 
