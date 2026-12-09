@@ -227,10 +227,8 @@ async def check_links(request: CheckLinksRequest, db: AsyncSession = Depends(get
     Checks if a list of links is alive using the direct Hoster service and persists status/last_checked.
     Skips links already checked within the last 24h unless force=True.
     """
-    from sqlalchemy import func, update
-    from app.core.hoster import Hoster
+    from app.core.link import check_and_persist_links
     from app.db.models import DownloadLink
-    from app.services.release_service import release_service
 
     result = {}
     urls_to_check = list(request.urls)
@@ -256,36 +254,8 @@ async def check_links(request: CheckLinksRequest, db: AsyncSession = Depends(get
         urls_to_check = [u for u in urls_to_check if u not in fresh_urls]
 
     if urls_to_check:
-        hoster = Hoster()
-        checked = await hoster.check_links(urls_to_check)
+        checked, _, _, _ = await check_and_persist_links(urls_to_check, session=db, commit=True)
         result.update(checked)
-
-        dead_urls = [u for u, r in checked.items() if r.get("status") == "dead"]
-        alive_urls = [u for u, r in checked.items() if r.get("status") == "alive"]
-        if dead_urls or alive_urls:
-            now = datetime.now(timezone.utc)
-            if dead_urls:
-                await db.execute(
-                    update(DownloadLink)
-                    .where(DownloadLink.url.in_(dead_urls))
-                    .values(
-                        status="dead",
-                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                        last_checked=now,
-                    )
-                )
-            if alive_urls:
-                await db.execute(
-                    update(DownloadLink)
-                    .where(DownloadLink.url.in_(alive_urls))
-                    .values(
-                        status="alive",
-                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                        last_checked=now,
-                    )
-                )
-            await db.commit()
-            release_service.invalidate_cache()
 
     return result
 
@@ -300,48 +270,14 @@ _SOURCE_CHECK_JOBS = {}
 
 
 async def _check_source_links_bg(job_key: str, source: str, urls: List[str]):
-    from sqlalchemy import func, update
-    from app.core.hoster import Hoster
-    from app.db.models import DownloadLink
-    from app.services.release_service import release_service
+    from app.core.link import check_and_persist_links
 
     try:
-        results = await Hoster().check_links(urls)
-        dead_urls = [u for u, r in results.items() if r.get("status") == "dead"]
-        alive_urls = [u for u, r in results.items() if r.get("status") == "alive"]
-        other_urls = [u for u in urls if u not in dead_urls and u not in alive_urls]
-        now = datetime.now(timezone.utc)
-        async with AsyncSessionLocal() as db:
-            if dead_urls:
-                await db.execute(
-                    update(DownloadLink)
-                    .where(DownloadLink.url.in_(dead_urls))
-                    .values(
-                        status="dead",
-                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                        last_checked=now,
-                    )
-                )
-            if alive_urls:
-                await db.execute(
-                    update(DownloadLink)
-                    .where(DownloadLink.url.in_(alive_urls))
-                    .values(
-                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                        last_checked=now,
-                    )
-                )
-            if other_urls:
-                await db.execute(
-                    update(DownloadLink)
-                    .where(DownloadLink.url.in_(other_urls))
-                    .values(
-                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                        last_checked=now,
-                    )
-                )
-            await db.commit()
-        release_service.invalidate_cache()
+        _, alive_urls, dead_urls, other_urls = await check_and_persist_links(
+            urls,
+            update_alive_status=False,
+            touch_other=True,
+        )
         print(f"[SOURCE-CHECK] {source}: {len(alive_urls)} alive, {len(dead_urls)} dead, {len(other_urls)} error/unknown")
     except Exception as e:
         print(f"[SOURCE-CHECK] Error checking {source}: {e}")

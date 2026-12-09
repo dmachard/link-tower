@@ -212,4 +212,60 @@ class ParserService:
             "languages": langs
         }
 
+    @staticmethod
+    def matches_media(
+        candidate_title: Optional[str],
+        target_title: Optional[str],
+        *,
+        candidate_year: Optional[Any] = None,
+        target_year: Optional[Any] = None,
+        candidate_imdb_id: Optional[str] = None,
+        target_imdb_id: Optional[str] = None,
+        candidate_category: Optional[str] = None,
+        target_category: Optional[str] = None,
+        candidate_season: Optional[str] = None,
+        target_season: Optional[str] = None,
+        candidate_episode: Optional[str] = None,
+        target_episode: Optional[str] = None,
+        fallback_on_imdb_mismatch: bool = True,
+    ) -> bool:
+        """Checks whether a candidate release/history record refers to the same movie or episode."""
+        from app.core.utils import normalize_title
+
+        same_episode = (
+            target_category != "series"
+            or (str(candidate_season) == str(target_season) and str(candidate_episode) == str(target_episode))
+        )
+
+        has_real_imdb = (
+            bool(target_imdb_id)
+            and bool(candidate_imdb_id)
+            and not str(target_imdb_id).startswith("local_")
+            and not str(candidate_imdb_id).startswith("local_")
+        )
+        if has_real_imdb:
+            if target_imdb_id == candidate_imdb_id:
+                return same_episode
+            if not fallback_on_imdb_mismatch:
+                return False
+
+        if candidate_category is not None and target_category is not None and candidate_category != target_category:
+            return False
+        if not same_episode:
+            return False
+        if not candidate_title or not target_title:
+            return False
+
+        cand_parsed = ParserService.parse_filename(candidate_title)
+        targ_parsed = ParserService.parse_filename(target_title)
+        cand_norm = normalize_title(cand_parsed.get("title", candidate_title))
+        targ_norm = normalize_title(targ_parsed.get("title", target_title))
+        if cand_norm != targ_norm:
+            return False
+
+        eff_cand_year = cand_parsed.get("year") or candidate_year
+        eff_targ_year = targ_parsed.get("year") or target_year
+        return not eff_targ_year or not eff_cand_year or str(eff_targ_year) == str(eff_cand_year)
+
+
 parser_service = ParserService()

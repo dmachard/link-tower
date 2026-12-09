@@ -14,53 +14,90 @@ _RECHECK_MIN_AGE = timedelta(hours=24)
 _RECHECK_MAX_PER_BATCH = 20
 
 
+async def check_and_persist_links(
+    urls: List[str],
+    session: AsyncSession = None,
+    *,
+    commit: bool = True,
+    update_alive_status: bool = True,
+    touch_other: bool = False,
+):
+    """Checks URLs via Hoster, persists alive/dead status + last_checked, and invalidates release cache."""
+    if not urls:
+        return {}, [], [], []
+
+    from app.db.database import AsyncSessionLocal
+    from app.services.release_service import release_service
+
+    results = await Hoster().check_links(urls)
+    dead_urls = [u for u, r in results.items() if r.get("status") == "dead"]
+    alive_urls = [u for u, r in results.items() if r.get("status") == "alive"]
+    other_urls = [u for u in urls if u not in dead_urls and u not in alive_urls]
+
+    if not dead_urls and not alive_urls and not (touch_other and other_urls):
+        return results, alive_urls, dead_urls, other_urls
+
+    now = datetime.now(timezone.utc)
+
+    async def _apply(db: AsyncSession):
+        if dead_urls:
+            await db.execute(
+                update(DownloadLink)
+                .where(DownloadLink.url.in_(dead_urls))
+                .values(
+                    status="dead",
+                    created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
+                    last_checked=now,
+                )
+            )
+        if alive_urls:
+            alive_vals = {
+                "created_at": func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
+                "last_checked": now,
+            }
+            if update_alive_status:
+                alive_vals["status"] = "alive"
+            await db.execute(
+                update(DownloadLink).where(DownloadLink.url.in_(alive_urls)).values(**alive_vals)
+            )
+        if touch_other and other_urls:
+            await db.execute(
+                update(DownloadLink)
+                .where(DownloadLink.url.in_(other_urls))
+                .values(
+                    created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
+                    last_checked=now,
+                )
+            )
+
+    if session is not None:
+        await _apply(session)
+        if commit:
+            await session.commit()
+        else:
+            await session.flush()
+    else:
+        async with AsyncSessionLocal() as db:
+            await _apply(db)
+            await db.commit()
+
+    release_service.invalidate_cache()
+    return results, alive_urls, dead_urls, other_urls
+
+
 async def _reverify_old_links_bg(urls: List[str], session: AsyncSession = None):
     """Checks older alive links sequentially; marks confirmed dead links."""
     if not urls:
         return
     try:
-        from app.db.database import AsyncSessionLocal
-        from app.services.release_service import release_service
-
-        hoster = Hoster()
-        results = await hoster.check_links(urls)
-        dead_urls = [u for u, r in results.items() if r.get("status") == "dead"]
-        alive_urls = [u for u, r in results.items() if r.get("status") == "alive"]
-        if not dead_urls and not alive_urls:
-            return
-
-        now = datetime.now(timezone.utc)
-
-        async def _apply_updates(db: AsyncSession):
-            if dead_urls:
-                await db.execute(
-                    update(DownloadLink)
-                    .where(DownloadLink.url.in_(dead_urls))
-                    .values(
-                        status="dead",
-                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                        last_checked=now,
-                    )
-                )
-            if alive_urls:
-                await db.execute(
-                    update(DownloadLink)
-                    .where(DownloadLink.url.in_(alive_urls))
-                    .values(
-                        created_at=func.coalesce(DownloadLink.created_at, DownloadLink.last_checked),
-                        last_checked=now,
-                    )
-                )
-
-        if session is not None:
-            await _apply_updates(session)
-            await session.flush()
-        else:
-            async with AsyncSessionLocal() as db:
-                await _apply_updates(db)
-                await db.commit()
-        release_service.invalidate_cache()
-        print(f"[LINK] Rechecked old link(s): {len(alive_urls)} alive, {len(dead_urls)} dead.")
+        _, alive_urls, dead_urls, _ = await check_and_persist_links(
+            urls,
+            session=session,
+            commit=(session is None),
+            update_alive_status=False,
+        )
+        if alive_urls or dead_urls:
+            print(f"[LINK] Rechecked old link(s): {len(alive_urls)} alive, {len(dead_urls)} dead.")
     except Exception as e:
         print(f"[LINK] Old-link recheck error: {e}")
 

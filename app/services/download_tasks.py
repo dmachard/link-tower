@@ -199,18 +199,18 @@ async def _find_existing_versions(session, meta: dict) -> list:
     target_norm = normalize_title(target_parsed.get("title", title))
     target_year = target_parsed.get("year") or meta.get("year")
 
-    existing = []
-    for ex in history_rows:
-        if imdb_id and ex.imdb_id and not imdb_id.startswith("local_") and not ex.imdb_id.startswith("local_"):
-            if imdb_id == ex.imdb_id:
-                existing.append(ex)
-                continue
-
-        ex_parsed = parser_service.parse_filename(ex.title)
-        ex_norm = normalize_title(ex_parsed.get("title", ex.title))
-        ex_year = ex_parsed.get("year") or ex.year
-        if ex_norm == target_norm and (not target_year or not ex_year or str(target_year) == str(ex_year)):
-            existing.append(ex)
+    existing = [
+        ex
+        for ex in history_rows
+        if parser_service.matches_media(
+            ex.title,
+            title,
+            candidate_year=ex.year,
+            target_year=meta.get("year"),
+            candidate_imdb_id=ex.imdb_id,
+            target_imdb_id=imdb_id,
+        )
+    ]
 
     if os.path.exists(settings.DOWNLOAD_DIR):
         valid_exts = tuple(settings.VIDEO_EXTENSIONS) + _ARCHIVE_EXTENSIONS

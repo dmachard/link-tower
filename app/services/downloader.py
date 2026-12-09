@@ -271,36 +271,21 @@ class DownloaderService:
                     downloading_rows = q.scalars().all()
                     
                     for row in downloading_rows:
-                        match = False
-                        if imdb_id and row.imdb_id and not imdb_id.startswith("local_") and not row.imdb_id.startswith("local_"):
-                            if imdb_id == row.imdb_id:
-                                if category == "series":
-                                    if row.season == season and row.episode == episode:
-                                        match = True
-                                else:
-                                    match = True
-                        else:
-                            if row.category == category:
-                                if category == "series" and (row.season != season or row.episode != episode):
-                                    continue
-                                
-                                row_parsed = parser_service.parse_filename(row.title or "")
-                                row_clean = row_parsed.get("title", row.title)
-                                row_norm = normalize_title(row_clean)
-                                
-                                target_parsed = parser_service.parse_filename(title)
-                                target_clean = target_parsed.get("title", title)
-                                target_norm = normalize_title(target_clean)
-                                
-                                if row_norm == target_norm:
-                                    row_year = row_parsed.get("year") or row.year
-                                    target_year = target_parsed.get("year") or year
-                                    if target_year and row_year:
-                                        if str(target_year) == str(row_year):
-                                            match = True
-                                    else:
-                                        match = True
-                        
+                        match = parser_service.matches_media(
+                            row.title,
+                            title,
+                            candidate_year=row.year,
+                            target_year=year,
+                            candidate_imdb_id=row.imdb_id,
+                            target_imdb_id=imdb_id,
+                            candidate_category=row.category,
+                            target_category=category,
+                            candidate_season=row.season,
+                            target_season=season,
+                            candidate_episode=row.episode,
+                            target_episode=episode,
+                            fallback_on_imdb_mismatch=False,
+                        )
                         if match:
                             row_score = get_quality_score(
                                 row.resolution, row.language, row.v_quality, row.quality, row.audio, row.codec
@@ -359,13 +344,10 @@ class DownloaderService:
     ) -> bool:
         from app.db.models import ActiveDownload
         from sqlalchemy import select
-        from app.core.utils import get_quality_score, normalize_title
+        from app.core.utils import get_quality_score
         from app.services.parser_service import parser_service
 
         current_score = get_quality_score(resolution, language, v_quality, quality, audio, codec)
-        target_parsed = parser_service.parse_filename(title) if title else {}
-        target_norm = normalize_title(target_parsed.get("title", title)) if title else ""
-        target_year = target_parsed.get("year") or year
 
         async with get_db_ctx() as session:
             q = await session.execute(
@@ -376,27 +358,24 @@ class DownloaderService:
             )
             active_rows = q.scalars().all()
 
-        matching_active = []
-        for row in active_rows:
-            if imdb_id and row.imdb_id and not imdb_id.startswith("local_") and not row.imdb_id.startswith("local_"):
-                if imdb_id == row.imdb_id:
-                    if category != "series" or (row.season == season and row.episode == episode):
-                        matching_active.append(row)
-                    continue
-
-            if row.category != category:
-                continue
-            if category == "series" and (row.season != season or row.episode != episode):
-                continue
-
-            row_parsed = parser_service.parse_filename(row.title or "")
-            row_norm = normalize_title(row_parsed.get("title", row.title))
-            if row_norm != target_norm:
-                continue
-
-            row_year = row_parsed.get("year") or row.year
-            if not target_year or not row_year or str(target_year) == str(row_year):
-                matching_active.append(row)
+        matching_active = [
+            row
+            for row in active_rows
+            if parser_service.matches_media(
+                row.title,
+                title,
+                candidate_year=row.year,
+                target_year=year,
+                candidate_imdb_id=row.imdb_id,
+                target_imdb_id=imdb_id,
+                candidate_category=row.category,
+                target_category=category,
+                candidate_season=row.season,
+                target_season=season,
+                candidate_episode=row.episode,
+                target_episode=episode,
+            )
+        ]
 
         for act in matching_active:
             act_score = get_quality_score(
@@ -441,17 +420,16 @@ class DownloaderService:
             existing_entries = (await session.execute(h_stmt)).scalars().all()
 
         if not imdb_id and existing_entries:
-            target_parsed = parser_service.parse_filename(title)
-            target_norm = normalize_title(target_parsed.get("title", title))
-            target_year = target_parsed.get("year") or year
-            filtered = []
-            for ex in existing_entries:
-                ex_parsed = parser_service.parse_filename(ex.title)
-                ex_norm = normalize_title(ex_parsed.get("title", ex.title))
-                ex_year = ex_parsed.get("year") or ex.year
-                if ex_norm == target_norm and (not target_year or not ex_year or str(target_year) == str(ex_year)):
-                    filtered.append(ex)
-            existing_entries = filtered
+            existing_entries = [
+                ex
+                for ex in existing_entries
+                if parser_service.matches_media(
+                    ex.title,
+                    title,
+                    candidate_year=ex.year,
+                    target_year=year,
+                )
+            ]
 
         if not existing_entries:
             return False
