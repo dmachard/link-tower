@@ -1,15 +1,15 @@
 import pytest
 from unittest.mock import MagicMock, patch, AsyncMock
-from app.cli.export import ExportCommands
+from app.services.export_service import ExportService as ExportCommands
 from app.db.models import DownloadLink
 
 @pytest.mark.asyncio
 async def test_export_git_filtering_stats_only():
     """Test that when GIT_EXPORT_TYPE is 'stats', only stats.db.gz is copied and pushed to Git."""
-    with patch("app.cli.export.get_db_ctx") as mock_db_ctx, \
-         patch("app.cli.export.run_git_cmd") as mock_git_cmd, \
-         patch("app.cli.export.check_needs_push", return_value=True), \
-         patch("app.cli.export.settings") as mock_settings, \
+    with patch("app.services.export_service.get_db_ctx") as mock_db_ctx, \
+         patch("app.services.export_service.run_git_cmd") as mock_git_cmd, \
+         patch("app.services.export_service.check_needs_push", return_value=True), \
+         patch("app.services.export_service.settings") as mock_settings, \
          patch("os.path.exists", return_value=True), \
          patch("os.path.isdir", return_value=True), \
          patch("os.makedirs"), \
@@ -80,8 +80,8 @@ async def test_export_prunes_invalid_existing_releases():
             mock_file.write.side_effect = write_impl
         return mock_file
         
-    with patch("app.cli.export.get_db_ctx") as mock_db_ctx, \
-         patch("app.cli.export.settings") as mock_settings, \
+    with patch("app.services.export_service.get_db_ctx") as mock_db_ctx, \
+         patch("app.services.export_service.settings") as mock_settings, \
          patch("os.path.exists", return_value=True), \
          patch("os.path.isdir", return_value=True), \
          patch("os.makedirs"), \
@@ -122,10 +122,10 @@ async def test_export_cleans_stale_git_locks(tmp_path):
     index_lock = git_dir / "index.lock"
     index_lock.write_text("lock")
     
-    with patch("app.cli.export.get_db_ctx") as mock_db_ctx, \
-         patch("app.cli.export.run_git_cmd") as mock_git_cmd, \
-         patch("app.cli.export.check_needs_push", return_value=False), \
-         patch("app.cli.export.settings") as mock_settings:
+    with patch("app.services.export_service.get_db_ctx") as mock_db_ctx, \
+         patch("app.services.export_service.run_git_cmd") as mock_git_cmd, \
+         patch("app.services.export_service.check_needs_push", return_value=False), \
+         patch("app.services.export_service.settings") as mock_settings:
          
         mock_settings.DATA_EXPORT_DIR = str(tmp_path / "export")
         mock_settings.GIT_ENABLED = True

@@ -184,7 +184,7 @@ async def run_scraper(scraper):
                                 if isinstance(web_api, str) and web_api:
                                     asyncio.create_task(_delegate_auto_download(links))
                                 else:
-                                    from app.api.downloads import run_download_task
+                                    from app.services.download_tasks import run_download_task
                                     # We run it in the background as a task to not block the scraper
                                     asyncio.create_task(run_download_task(links, is_auto=True))
 
@@ -202,14 +202,14 @@ async def post_scraping_flow():
     print(f"[SCHEDULER] [{datetime_now()}] Triggering categorization/enrichment...")
     async with get_db_ctx() as db:
         await enrichment_service.enrich_links(db)
-        from app.api.stats import check_sources_novelty
+        from app.services.source_service import check_sources_novelty
         await check_sources_novelty(db)
         
     if settings.AUTO_EXPORT_ENABLED:
         print(f"[SCHEDULER] [{datetime_now()}] Auto-export triggered (Type: {settings.AUTO_EXPORT_TYPE})")
         try:
-            from app.cli.export import ExportCommands
-            await ExportCommands.run_export(export_type=settings.AUTO_EXPORT_TYPE)
+            from app.services.export_service import ExportService
+            await ExportService.run_export(export_type=settings.AUTO_EXPORT_TYPE)
         except Exception as e:
             print(f"[SCHEDULER] Error during auto-export: {e}")
 
@@ -225,7 +225,7 @@ async def _delegate_auto_download(links: list):
             return
     except Exception as e:
         print(f"[SCHEDULER] Failed to delegate auto-download to {url} ({e}), falling back locally.")
-    from app.api.downloads import run_download_task
+    from app.services.download_tasks import run_download_task
     await run_download_task(links, is_auto=True)
 
 

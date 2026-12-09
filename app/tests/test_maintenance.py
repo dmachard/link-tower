@@ -90,7 +90,7 @@ async def test_repair_download_history():
 @pytest.mark.asyncio
 async def test_run_download_task_debrid_error_handling():
     """Test that run_download_task correctly handles string and dict error responses from the debrid service."""
-    from app.api.downloads import run_download_task
+    from app.services.download_tasks import run_download_task
     
     # Mock debrid client unlock_link
     mock_res_dict_error = {
@@ -101,8 +101,8 @@ async def test_run_download_task_debrid_error_handling():
         }
     }
     
-    with patch("app.api.downloads.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
-         patch("app.api.downloads.AsyncSessionLocal") as mock_db:
+    with patch("app.services.download_tasks.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
+         patch("app.services.download_tasks.AsyncSessionLocal") as mock_db:
         
         mock_session = AsyncMock()
         mock_db.return_value.__aenter__.return_value = mock_session
@@ -119,7 +119,7 @@ async def test_run_download_task_debrid_error_handling():
 @pytest.mark.asyncio
 async def test_si_j_en_avais_la_force_duplicate_prevention():
     """Test that a 1080p version auto-download is skipped if a 2160p version exists, even with mismatched imdb_id presence."""
-    from app.api.downloads import run_download_task
+    from app.services.download_tasks import run_download_task
     
     url = "https://example.com/sijenavaislaforce-1080p"
     
@@ -160,8 +160,8 @@ async def test_si_j_en_avais_la_force_duplicate_prevention():
     existing_history.audio = "EAC3"
     existing_history.codec = "H265"
 
-    with patch("app.api.downloads.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
-         patch("app.api.downloads.AsyncSessionLocal") as mock_db, \
+    with patch("app.services.download_tasks.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
+         patch("app.services.download_tasks.AsyncSessionLocal") as mock_db, \
          patch("app.services.downloader.downloader_service.download_file", new_callable=AsyncMock) as mock_download:
         
         mock_unlock.return_value = {
@@ -199,7 +199,7 @@ async def test_si_j_en_avais_la_force_duplicate_prevention():
 @pytest.mark.asyncio
 async def test_run_download_task_size_filtering():
     """Test that auto-download skips links exceeding AUTO_DOWNLOAD_LOWER_THAN limit."""
-    from app.api.downloads import run_download_task
+    from app.services.download_tasks import run_download_task
     from app.core.config import settings
     
     url_too_large = "https://example.com/movie-large"
@@ -254,8 +254,8 @@ async def test_run_download_task_size_filtering():
     mock_row_small.channels = ""
 
     with patch.object(settings, "AUTO_DOWNLOAD_LOWER_THAN", "20GB"), \
-         patch("app.api.downloads.AsyncSessionLocal") as mock_db, \
-         patch("app.api.downloads.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
+         patch("app.services.download_tasks.AsyncSessionLocal") as mock_db, \
+         patch("app.services.download_tasks.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
          patch("app.services.downloader.downloader_service.download_file", new_callable=AsyncMock) as mock_download:
         
         mock_unlock.return_value = {

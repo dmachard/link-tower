@@ -364,7 +364,7 @@ class ReleaseService:
         rows = []
         total_items = 0
 
-        from app.api.stats import get_source_entry_url
+        from app.services.source_service import get_source_entry_url
         from sqlalchemy import case
 
         row_stats = {}

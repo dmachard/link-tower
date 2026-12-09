@@ -24,7 +24,7 @@ async def test_scheduler_auto_download_trigger():
     with patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
          patch("app.services.enrichment_service.EnrichmentService.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         # Mock database session
         mock_session = AsyncMock()
@@ -64,7 +64,7 @@ async def test_scheduler_duplicate_prevention():
     
     with patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         # Mock database session
         mock_session = AsyncMock()
@@ -98,7 +98,7 @@ async def test_scheduler_auto_download_year_matched():
     with patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
          patch("app.services.enrichment_service.EnrichmentService.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         mock_session = AsyncMock()
         mock_db_ctx.return_value.__aenter__.return_value = mock_session
@@ -137,7 +137,7 @@ async def test_scheduler_auto_download_year_unmatched():
     with patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
          patch("app.services.enrichment_service.EnrichmentService.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         mock_session = AsyncMock()
         mock_db_ctx.return_value.__aenter__.return_value = mock_session
@@ -177,7 +177,7 @@ async def test_scheduler_auto_download_resolution_matched():
     with patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
          patch("app.services.enrichment_service.EnrichmentService.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         mock_session = AsyncMock()
         mock_db_ctx.return_value.__aenter__.return_value = mock_session
@@ -217,7 +217,7 @@ async def test_scheduler_auto_download_resolution_unmatched():
     with patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
          patch("app.services.enrichment_service.EnrichmentService.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         mock_session = AsyncMock()
         mock_db_ctx.return_value.__aenter__.return_value = mock_session
@@ -240,7 +240,7 @@ async def test_scheduler_auto_download_resolution_unmatched():
 @pytest.mark.asyncio
 async def test_download_duplicate_prevention_accent_insensitive():
     """Test that run_download_task skips auto-download if the movie (even with different accent/case) is already in history."""
-    from app.api.downloads import run_download_task
+    from app.services.download_tasks import run_download_task
     from app.db.models import DownloadHistory
     
     url = "https://hoster.com/file_chasse"
@@ -276,8 +276,8 @@ async def test_download_duplicate_prevention_accent_insensitive():
     existing_history.v_quality = ""
     existing_history.audio = ""
 
-    with patch("app.api.downloads.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
-         patch("app.api.downloads.AsyncSessionLocal") as mock_db, \
+    with patch("app.services.download_tasks.debrid_service.unlock_link", new_callable=AsyncMock) as mock_unlock, \
+         patch("app.services.download_tasks.AsyncSessionLocal") as mock_db, \
          patch("app.services.downloader.downloader_service.download_file", new_callable=AsyncMock) as mock_download:
         
         mock_unlock.return_value = {
@@ -320,7 +320,7 @@ async def test_scheduler_enable_flag():
     with patch("app.core.scheduler.get_scrapers", new_callable=AsyncMock) as mock_get_scrapers, \
          patch("app.core.scheduler.run_scraper", new_callable=AsyncMock) as mock_run_scraper, \
          patch("app.core.scheduler.enrichment_service.enrich_links", new_callable=AsyncMock), \
-         patch("app.api.stats.check_sources_novelty", new_callable=AsyncMock):
+         patch("app.services.source_service.check_sources_novelty", new_callable=AsyncMock):
         
         mock_get_scrapers.return_value = [scraper_enabled, scraper_disabled]
         
@@ -395,8 +395,8 @@ async def test_post_scraping_flow_auto_export():
     
     with patch("app.core.scheduler.settings") as mock_settings, \
          patch("app.core.scheduler.enrichment_service.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.cli.export.ExportCommands.run_export", new_callable=AsyncMock) as mock_export, \
-         patch("app.api.stats.check_sources_novelty", new_callable=AsyncMock):
+         patch("app.services.export_service.ExportService.run_export", new_callable=AsyncMock) as mock_export, \
+         patch("app.services.source_service.check_sources_novelty", new_callable=AsyncMock):
          
         # Case 1: Disabled
         mock_settings.AUTO_EXPORT_ENABLED = False
@@ -432,7 +432,7 @@ async def test_scheduler_auto_download_genre_matched():
          patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
          patch("app.services.enrichment_service.EnrichmentService.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         mock_settings.AUTO_DOWNLOAD_EXCLUDE_GENRES = ["Horror", "Horreur"]
         
@@ -482,7 +482,7 @@ async def test_scheduler_auto_download_genre_not_matched():
          patch("app.core.scheduler.get_db_ctx") as mock_db_ctx, \
          patch("app.core.scheduler.LinkManager.check_links", new_callable=AsyncMock) as mock_check, \
          patch("app.services.enrichment_service.EnrichmentService.enrich_links", new_callable=AsyncMock) as mock_enrich, \
-         patch("app.api.downloads.run_download_task", new_callable=AsyncMock) as mock_dl_task:
+         patch("app.services.download_tasks.run_download_task", new_callable=AsyncMock) as mock_dl_task:
         
         mock_settings.AUTO_DOWNLOAD_EXCLUDE_GENRES = ["Horror", "Horreur"]
         
