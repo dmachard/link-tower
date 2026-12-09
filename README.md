@@ -1,9 +1,9 @@
-# DDLtower
+# LinkTower
 
-DDLtower is an automation tool for web link extraction, tagging, and management.
+LinkTower is an automation tool for web link extraction, tagging, and management.
 
 <p align="center">
-  <img src="doc/log_ddltower.png" alt="DDLtower Logo" width="200">
+  <img src="doc/log_ddltower.png" alt="LinkTower Logo" width="200">
 </p>
 
 ## Features
@@ -18,8 +18,8 @@ DDLtower is an automation tool for web link extraction, tagging, and management.
 ## Getting Started
 
 ```bash
-git clone https://github.com/dmachard/ddl-tower.git
-cd ddl-tower
+git clone https://github.com/dmachard/link-tower.git
+cd link-tower
 mkdir data/
 # Create .env file with your IDs
 echo -e "UID=$(id -u)\nGID=$(id -g)\nDOCKER_GID=$(getent group docker | cut -d: -f3)\nNODE_NO_WARNINGS=1" > .env

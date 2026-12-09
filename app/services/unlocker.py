@@ -14,7 +14,6 @@ TURNSTILE_BUTTON_TEMPLATE = "data/templates/button.png"
 class LinkUnlocker:
     """
     Advanced Link Unlocker that uses the Webtop container 
-    to bypass Cloudflare/Turnstile.
     """
     def __init__(self):
         pass

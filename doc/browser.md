@@ -1,6 +1,6 @@
-# Cloudflare Bypass & Configuration
+# Configuration
 
-To unlock links protected by Cloudflare Turnstile, DDLtower uses a remote-controlled browser within the `webtop` container.
+To unlock links protected by Cloudflare Turnstile, LinkTower uses a remote-controlled browser within the `webtop` container.
 
 ## `socat` Installation
 

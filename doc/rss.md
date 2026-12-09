@@ -1,6 +1,6 @@
 # RSS Feeds
 
-DDLtower generates RSS 2.0 feeds to integrate with download clients, news readers, or automation scripts.
+LinkTower generates RSS 2.0 feeds to integrate with download clients, news readers, or automation scripts.
 
 ## Available Feeds
 

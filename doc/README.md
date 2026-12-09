@@ -1,6 +1,6 @@
 # Documentation
 
-This directory (`doc/`) centralizes all documentation for the DDLtower project.
+This directory (`doc/`) centralizes all documentation for the LinkTower project.
 
 Here you will find:
 - Architecture and technical design.
