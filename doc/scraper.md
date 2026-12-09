@@ -85,6 +85,23 @@ The structure of this dictionary depends on how the links were extracted:
 
 *Note: For steps that only extract URLs (like regex), you can use `{{ step_name.url }}` or simply `{{ step_name }}` to inject the URL into the next step.*
 
+## Generic Hosters (`config.yaml`)
+
+Hoster link checks (HTTP, headless browser + JS, POST form, or `yt-dlp`) are configured declaratively under `hosters:` in `config/config.yaml`:
+
+```yaml
+hosters:
+  - name: "rapidgator"
+    domains: ["rapidgator.net"]
+    allow_redirects: false
+    dead_if_status: [301, 302, 303, 307, 308, 404]
+    dead_if_text: ["404 File not found", "Page not found"]
+    error_if_text: ["challenges.cloudflare.com", "turnstile"]
+    alive_if_text: ["File size:"]
+    extract-filename_regex: 'Downloading:.*?<a[^>]*>([^<]+)</a>'
+    extract-size_regex: 'File size:.*?<strong>([^<]+)</strong>'
+```
+
 ## Debugging Config
 
 - **Visual Inspection**: Open `http://localhost:8002` to see the browser in action.
