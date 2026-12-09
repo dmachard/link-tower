@@ -1,83 +1,77 @@
-/* App Shell & Containers */
+/* App Shell & Main Canvas */
 .app-shell {
-    padding: 20px 40px;
+    display: flex;
     width: 100%;
-    margin: 0;
-}
-
-#app-container {
-    width: 100%;
-    max-width: none !important;
+    min-height: 100vh;
     margin: 0;
     padding: 0;
 }
 
-/* Background Glow Spots */
+#app-container {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+}
+
 .bg-glow {
-    position: fixed;
-    width: 60vw;
-    height: 60vw;
-    border-radius: 50%;
-    filter: blur(140px);
-    z-index: -1;
-    opacity: 0.1;
-    pointer-events: none;
+    display: none;
 }
 
-.spot-1 {
-    top: -10%;
-    right: -10%;
-    background: radial-gradient(circle, var(--accent) 0%, transparent 70%);
+.main-content {
+    margin-left: var(--sidebar-w);
+    flex: 1;
+    min-width: 0;
+    padding: 0 28px 48px;
 }
 
-.spot-2 {
-    bottom: -10%;
-    left: -10%;
-    background: radial-gradient(circle, var(--secondary) 0%, transparent 70%);
-}
-
-/* Header & Controls */
+/* Header & Centered Search */
 .content-header {
     display: flex;
-    justify-content: space-between;
     align-items: center;
+    justify-content: center;
+    gap: 12px;
     position: sticky;
     top: 0;
-    z-index: 1000;
-    background: var(--glass-heavy);
-    backdrop-filter: blur(12px);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    padding: 12px 0;
-    margin-top: -20px;
-    padding-top: 20px;
+    z-index: var(--z-modal);
+    height: var(--header-h);
     min-height: var(--header-h);
-    margin-bottom: 0;
+    margin: 0 -28px;
+    padding: 12px 28px;
+    background: rgba(11, 11, 12, 0.88);
+    backdrop-filter: blur(12px);
 }
 
 .logo {
-    display: flex !important;
-    align-items: center !important;
-    gap: 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
 }
 
 .logo-icon {
-    width: 32px;
-    height: 32px;
+    width: 24px;
+    height: 24px;
     object-fit: contain;
 }
 
 .logo h1 {
-    font-size: 24px;
-    font-weight: 800;
-    letter-spacing: -1px;
-    margin: 0;
-    line-height: 1;
     display: flex;
     align-items: center;
+    margin: 0;
+    line-height: 1;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    color: var(--text-pure);
 }
 
-.logo span {
-    color: var(--accent);
+.logo h1 span {
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
+.mobile-only-logo {
+    display: none;
 }
 
 .header-actions {
@@ -87,9 +81,9 @@
 }
 
 .header-search {
-    flex-grow: 1;
-    max-width: 600px;
-    margin: 0 40px;
+    flex: 1;
+    max-width: 520px;
+    margin: 0;
     display: flex;
     justify-content: center;
 }
@@ -101,20 +95,20 @@
 
 .search-wrapper input {
     width: 100%;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid var(--glass-border);
-    border-radius: var(--radius-md);
-    padding: 12px 16px;
-    color: var(--text-primary);
-    font-size: 14px;
+    height: 38px;
+    padding: 0 16px;
+    background: var(--glass-bg);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    color: var(--text-pure);
+    font-size: 13px;
     transition: var(--transition);
     outline: none;
 }
 
 .search-wrapper input:focus {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: var(--accent);
-    box-shadow: 0 0 15px var(--accent-glow);
+    background: #1c1c20;
+    border-color: rgba(255, 255, 255, 0.22);
 }
 
 #direct-scan-input {
@@ -133,26 +127,29 @@
     backdrop-filter: blur(8px);
 }
 
-/* Contextual View Toolbar */
+/* Sticky Filter Bar & View Headers */
 .sticky-controls {
     position: sticky;
-    top: calc(var(--header-h) + var(--nav-h));
+    top: var(--header-h);
     z-index: 105;
-    background: var(--bg-stealth);
     display: flex;
     flex-direction: column;
+    margin: 0 -28px 18px;
+    padding: 4px 28px 12px;
+    background: rgba(11, 11, 12, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .view-toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: center;
     gap: 12px;
-    margin-bottom: 0;
-    background: var(--bg-stealth);
-    padding: 10px 16px;
     width: 100%;
+    padding: 0;
+    background: transparent;
 }
 
 .filter-group {
@@ -161,17 +158,17 @@
     width: 100%;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
     align-items: center;
+    justify-content: center;
+    gap: 6px;
 }
 
 .view-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 0;
-    padding: 15px 10px;
     gap: 12px;
+    padding: 15px 10px;
     position: sticky;
     top: calc(var(--header-h) + var(--nav-h));
     z-index: 105;
@@ -197,37 +194,34 @@
     white-space: nowrap;
 }
 
-/* Mobile Optimizations */
+/* Responsive Layout */
 @media (max-width: 900px) {
-    .app-shell {
-        padding: 15px 20px;
+    .main-content {
+        margin-left: 0;
+        padding: 0 14px 32px;
+    }
+
+    .mobile-only-logo {
+        display: flex;
     }
 
     .content-header {
         flex-direction: row;
         flex-wrap: wrap;
         justify-content: space-between;
-        align-items: center;
-        gap: 15px 0;
-        margin-bottom: 0;
         height: auto;
-        min-height: var(--header-h);
-        padding-bottom: 12px;
-    }
-
-    .sticky-controls {
-        top: var(--header-h);
+        margin: 0 -14px;
+        padding: 10px 14px;
+        gap: 12px 0;
     }
 
     .logo {
         flex: 1;
-        display: flex;
-        align-items: center;
     }
 
     .header-search {
         flex: 0 0 100%;
-        margin: 0;
+        max-width: none;
         order: 3;
     }
 
@@ -236,27 +230,27 @@
         order: 2;
         justify-content: flex-end;
     }
+
+    .sticky-controls {
+        margin: 0 -14px 14px;
+        padding: 4px 14px 10px;
+    }
+
+    .view-toolbar,
+    .filter-group {
+        justify-content: flex-start;
+    }
 }
 
 @media (max-width: 600px) {
-    .app-shell {
-        padding: 12px 12px;
-    }
-
-    .header-search {
-        /* display: none !important; Removed to allow search on mobile */
-    }
-
     .view-toolbar {
         flex-direction: column;
         align-items: stretch;
-        padding: 14px 12px 12px 12px;
         gap: 10px;
     }
 
     .view-header {
         padding: 12px 8px;
-        margin-bottom: 0;
         gap: 8px;
         top: var(--header-h);
     }
@@ -268,6 +262,5 @@
     .view-header .header-actions .btn {
         padding: 6px 12px;
         font-size: 12px;
-        white-space: nowrap;
     }
 }

@@ -1,17 +1,17 @@
-/* ── Modal Overlay ────────────────────────────────────────────────────────── */
+/* Modal Overlay */
 .modal-overlay {
     position: fixed;
     inset: 0;
-    background: radial-gradient(circle at center, rgba(15, 23, 42, 0.7) 0%, rgba(2, 6, 23, 0.9) 100%);
-    backdrop-filter: blur(12px) saturate(180%);
+    background: rgba(0, 0, 0, 0.78);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 2000;
+    z-index: var(--z-toast);
     padding: 16px;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.3s ease;
+    overscroll-behavior: contain;
 }
 
 .modal-overlay.active {
@@ -19,35 +19,37 @@
     pointer-events: auto;
 }
 
-/* ── Modal Box ────────────────────────────────────────────────────────────── */
+/* Modal Box */
 .modal-content {
-    background: linear-gradient(135deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.03) 100%);
-    border: 1px solid rgba(255,255,255,0.12);
-    border-radius: 20px;
+    background: var(--glass-bg);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
     width: 100%;
     max-width: 600px;
     max-height: 90vh;
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    box-shadow: 0 25px 60px rgba(0,0,0,0.7);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
     transform: scale(0.95) translateY(16px);
     transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.modal-content-sm { max-width: 420px; }
+.modal-content-sm {
+    max-width: 420px;
+}
 
 .modal-overlay.active .modal-content {
     transform: scale(1) translateY(0);
 }
 
-/* ── Header ───────────────────────────────────────────────────────────────── */
+/* Modal Header */
 .modal-header {
     padding: 20px 24px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 1px solid rgba(255,255,255,0.06);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     flex-shrink: 0;
 }
 
@@ -64,7 +66,7 @@
     width: 32px;
     height: 32px;
     border-radius: 8px;
-    background: rgba(255,255,255,0.05);
+    background: rgba(255, 255, 255, 0.05);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -76,11 +78,11 @@
 }
 
 .modal-close:hover {
-    background: rgba(239,68,68,0.2);
-    color: #ef4444;
+    background: rgba(239, 68, 68, 0.2);
+    color: var(--error);
 }
 
-/* ── Body ─────────────────────────────────────────────────────────────────── */
+/* Modal Body */
 .modal-body {
     padding: 20px 24px 24px;
     overflow-y: auto;
@@ -88,16 +90,17 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+    overscroll-behavior: contain;
 }
 
-/* ── Search Box ───────────────────────────────────────────────────────────── */
+/* Search Box */
 .search-box {
     display: grid;
     grid-template-columns: 1fr auto auto;
     gap: 8px;
     align-items: center;
-    background: rgba(0,0,0,0.2);
-    border: 1px solid rgba(255,255,255,0.08);
+    background: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 12px;
     padding: 8px;
 }
@@ -117,10 +120,9 @@
     color: var(--text-dim);
 }
 
-/* ── Category Select ─────────────────────────────────────────────────────── */
 .modal-select {
-    background: rgba(255,255,255,0.06);
-    border: 1px solid rgba(255,255,255,0.1);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 8px;
     color: var(--text-primary);
     padding: 8px 10px;
@@ -136,7 +138,7 @@
     border-color: var(--accent);
 }
 
-/* ── Results List ─────────────────────────────────────────────────────────── */
+/* Search Results */
 .search-results {
     display: flex;
     flex-direction: column;
@@ -148,16 +150,16 @@
     gap: 14px;
     align-items: center;
     padding: 10px 14px;
-    background: rgba(255,255,255,0.03);
-    border: 1px solid rgba(255,255,255,0.06);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 12px;
     cursor: pointer;
     transition: background 0.2s, border-color 0.2s, transform 0.2s;
 }
 
 .result-item:hover {
-    background: rgba(255,255,255,0.07);
-    border-color: rgba(255,255,255,0.14);
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.14);
     transform: translateX(4px);
 }
 
@@ -167,7 +169,7 @@
     border-radius: 6px;
     object-fit: cover;
     flex-shrink: 0;
-    background: rgba(255,255,255,0.05);
+    background: rgba(255, 255, 255, 0.05);
 }
 
 .result-info {
@@ -191,7 +193,7 @@
     color: var(--text-dim);
 }
 
-/* ── Confirm Modal ────────────────────────────────────────────────────────── */
+/* Confirm Modal */
 .confirm-text {
     font-size: 1rem;
     line-height: 1.6;
@@ -206,45 +208,15 @@
     flex-wrap: wrap;
 }
 
-/* ── Mobile ───────────────────────────────────────────────────────────────── */
-@media (max-width: 600px) {
-    .modal-content {
-        border-radius: 16px;
-    }
-
-    .modal-header {
-        padding: 16px 18px;
-    }
-
-    .modal-body {
-        padding: 16px 18px 20px;
-    }
-
-    .search-box {
-        grid-template-columns: 1fr;
-    }
-
-    .search-box input {
-        padding: 10px 12px;
-    }
-
-    .modal-select {
-        width: 100%;
-    }
-
-    .search-box .btn-primary {
-        width: 100%;
-    }
-}
-
-/* ── Release Detail Modal (Netflix Style) ─────────────────────────────────── */
-
+/* Release Detail Modal */
 .modal-content-xl {
     max-width: 980px;
     width: 96%;
     max-height: 92vh;
-    background: #111422;
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--glass-bg);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8);
     position: relative;
 }
 
@@ -366,10 +338,28 @@
 .detail-tabs {
     display: inline-flex;
     gap: 6px;
-    background: rgba(0, 0, 0, 0.28);
+    background: var(--bg-deep);
     padding: 4px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 8px;
+    border: 1px solid var(--glass-border);
+}
+
+.detail-source-select {
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--bg-deep);
+    color: var(--text-primary);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+}
+
+.detail-source-select:hover {
+    border-color: rgba(255, 255, 255, 0.28);
 }
 
 .detail-tab {
@@ -378,7 +368,7 @@
     gap: 7px;
     padding: 7px 14px;
     border: none;
-    border-radius: 7px;
+    border-radius: 6px;
     background: transparent;
     color: var(--text-secondary);
     font-family: inherit;
@@ -393,9 +383,8 @@
 }
 
 .detail-tab.active {
-    background: var(--accent);
-    color: #fff;
-    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.35);
+    background: var(--text-pure);
+    color: var(--bg-deep);
 }
 
 .detail-tab-count {
@@ -406,11 +395,18 @@
     background: rgba(255, 255, 255, 0.14);
 }
 
+.detail-tab.active .detail-tab-count {
+    background: rgba(11, 11, 12, 0.14);
+    color: var(--bg-deep);
+}
+
+/* Detail Links List */
 .detail-links-body {
-    padding: 18px 24px 24px;
+    padding: 14px 20px 20px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
+    overscroll-behavior: contain;
 }
 
 .detail-empty-links {
@@ -420,31 +416,258 @@
     font-size: 14px;
 }
 
+.detail-links-body .quality-row {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.detail-links-body .quality-label {
+    background: transparent;
+    border: none;
+    border-left: 2px solid var(--text-pure);
+    border-radius: 0;
+    padding: 0 0 0 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text-pure);
+    width: auto;
+    min-width: 0;
+    align-self: flex-start;
+}
+
+.detail-links-body .seasons-container {
+    gap: 10px;
+    width: 100%;
+}
+
+.detail-links-body .season-header {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-dim);
+    margin: 2px 0 6px;
+    padding: 0;
+}
+
+.detail-links-body .quality-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    background: #111113;
+    border: 1px solid var(--glass-border);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.detail-links-body .release-card {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-radius: 0;
+    padding: 6px 12px;
+    box-shadow: none;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    transform: none;
+}
+
+.detail-links-body .release-card:hover {
+    background: rgba(255, 255, 255, 0.03);
+    transform: none;
+    box-shadow: none;
+}
+
+.detail-links-body .release-card:last-child {
+    border-bottom: none;
+}
+
+.detail-links-body .release-card.is-new {
+    background: rgba(255, 255, 255, 0.03);
+    box-shadow: none;
+}
+
+.detail-links-body .rel-meta-top,
+.detail-links-body .rel-expand-icon {
+    display: none;
+}
+
+.detail-links-body .rel-tags {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+}
+
+.detail-links-body .rel-tag {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 0;
+    border-radius: 0;
+}
+
+.detail-links-body .rel-tag-se {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-pure);
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+.detail-links-body .rel-tag-source {
+    background: rgba(59, 130, 246, 0.12);
+    color: #93c5fd;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+}
+
+.detail-links-body .rel-tag-source a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.detail-links-body .rel-tag-source a:hover {
+    text-decoration: underline;
+}
+
+.detail-links-body .rel-providers {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 280px;
+    gap: 2px;
+    margin-top: 0;
+}
+
+.detail-links-body .rel-provider-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding: 2px 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    overflow: visible;
+}
+
+.detail-links-body .rel-p-name {
+    flex: 0 0 auto;
+    width: auto;
+    min-width: 0;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: lowercase;
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 2px 7px;
+    border-radius: 4px;
+    margin-left: auto;
+}
+
+.detail-links-body .rel-p-count,
+.detail-links-body .rel-p-size {
+    white-space: nowrap;
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--text-dim);
+}
+
+.detail-links-body .rel-p-actions {
+    margin-left: 4px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.detail-links-body .rel-p-actions button {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+}
+
+.detail-links-body .rel-p-actions button:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-pure);
+}
+
+/* Mobile Responsive */
 @media (max-width: 640px) {
     .detail-hero {
         padding: 16px;
     }
+
     .detail-hero-content {
         flex-direction: column;
         align-items: center;
         text-align: center;
     }
+
     .detail-poster {
         flex: none;
         width: 110px;
     }
+
     .detail-meta {
         padding-right: 0;
         align-items: center;
     }
+
     .detail-footer-meta {
         justify-content: center;
     }
+
     .detail-links-bar {
         padding: 10px 16px;
         justify-content: center;
     }
+
     .detail-links-body {
         padding: 14px 16px 20px;
+    }
+}
+
+@media (max-width: 600px) {
+    .modal-content {
+        border-radius: 16px;
+    }
+
+    .modal-header {
+        padding: 16px 18px;
+    }
+
+    .modal-body {
+        padding: 16px 18px 20px;
+    }
+
+    .search-box {
+        grid-template-columns: 1fr;
+    }
+
+    .search-box input {
+        padding: 10px 12px;
+    }
+
+    .modal-select,
+    .search-box .btn-primary {
+        width: 100%;
     }
 }

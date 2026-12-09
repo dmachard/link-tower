@@ -9,14 +9,12 @@
 .stats-card {
     background: var(--glass-bg);
     border: 1px solid var(--glass-border);
-    border-radius: 24px;
+    border-radius: 10px;
     padding: 30px;
     transition: var(--transition);
     position: relative;
     overflow: hidden;
 }
-
-
 
 .card-content {
     display: flex;
@@ -58,25 +56,37 @@
 .release-card {
     background: linear-gradient(135deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0.01) 100%);
     border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 4px !important;
+    border-radius: 4px;
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 4px !important;
+    gap: 4px;
     transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
     backdrop-filter: blur(8px);
     position: relative;
     overflow: hidden;
-    min-width: 250px !important;
+    min-width: 250px;
     box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
     cursor: pointer;
 }
 
 .release-card:hover {
     background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(16, 185, 129, 0.3) !important;
+    border-color: rgba(16, 185, 129, 0.3);
     transform: translateY(-4px);
     box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 0 15px rgba(16, 185, 129, 0.1);
+}
+
+.release-card.is-new {
+    border-color: rgba(251, 191, 36, 0.4);
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.1) 0%, rgba(251, 191, 36, 0.04) 100%);
+    box-shadow: 0 4px 15px rgba(251, 191, 36, 0.1);
+}
+
+.release-card.is-new:hover {
+    border-color: rgba(251, 191, 36, 0.7);
+    background: linear-gradient(135deg, rgba(251, 191, 36, 0.15) 0%, rgba(251, 191, 36, 0.06) 100%);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 0 15px rgba(251, 191, 36, 0.2);
 }
 
 .release-badge {
@@ -98,7 +108,7 @@
     font-size: 9px;
     font-weight: 900;
     padding: 2px 7px;
-    border-radius: 2px !important;
+    border-radius: 2px;
     text-transform: uppercase;
     letter-spacing: 0.5px;
     display: flex;
@@ -106,16 +116,61 @@
     height: 18px;
 }
 
-.rel-tag-se { color: white; background: var(--accent-gradient); box-shadow: 0 2px 8px var(--accent-glow); }
-.rel-tag-lang { color: var(--color-movie); background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.2); }
-.rel-tag-res { color: var(--color-hd); background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.2); }
-.rel-tag-quality { color: var(--color-series); background: rgba(167, 139, 250, 0.1); border: 1px solid rgba(167, 139, 250, 0.2); }
-.rel-tag-codec { color: var(--color-sd); background: rgba(148, 163, 184, 0.1); border: 1px solid rgba(148, 163, 184, 0.2); }
-.rel-tag-network { color: var(--color-network) !important; background: rgba(255, 255, 255, 0.05) !important; border: 1px solid rgba(255, 255, 255, 0.1) !important; }
-.rel-tag-vquality { color: var(--rating) !important; background: rgba(251, 191, 36, 0.1) !important; border: 1px solid rgba(251, 191, 36, 0.4) !important; }
+.rel-tag-se {
+    color: white;
+    background: var(--accent-gradient);
+    box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.rel-tag-lang {
+    color: var(--color-movie);
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.2);
+}
+
+.rel-tag-res {
+    color: var(--color-hd);
+    background: rgba(16, 185, 129, 0.1);
+    border: 1px solid rgba(16, 185, 129, 0.2);
+}
+
+.rel-tag-quality {
+    color: var(--color-series);
+    background: rgba(167, 139, 250, 0.1);
+    border: 1px solid rgba(167, 139, 250, 0.2);
+}
+
+.rel-tag-codec {
+    color: var(--color-sd);
+    background: rgba(148, 163, 184, 0.1);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.rel-tag-network {
+    color: var(--color-network);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.rel-tag-vquality {
+    color: var(--rating);
+    background: rgba(251, 191, 36, 0.1);
+    border: 1px solid rgba(251, 191, 36, 0.4);
+}
 
 /* Seasons Grouping */
-.season-group { margin-bottom: 15px; }
+.seasons-container {
+    flex-grow: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.season-group {
+    margin-bottom: 15px;
+}
+
 .season-header {
     font-size: 10px;
     font-weight: 800;
@@ -128,32 +183,11 @@
 
 /* Star Badge */
 .badge-star {
-    color: var(--rating) !important;
-    font-size: 10px !important;
-    margin-left: 6px !important;
+    color: var(--rating);
+    font-size: 10px;
+    margin-left: 6px;
     filter: drop-shadow(0 0 5px rgba(251, 191, 36, 0.4));
     animation: star-pulsate 2s infinite ease-in-out;
-}
-
-.release-card.is-new {
-    border-color: rgba(251, 191, 36, 0.4) !important;
-    background: linear-gradient(135deg, rgba(251, 191, 36, 0.1) 0%, rgba(251, 191, 36, 0.04) 100%) !important;
-    box-shadow: 0 4px 15px rgba(251, 191, 36, 0.1);
-}
-
-.release-card.is-new:hover {
-    border-color: rgba(251, 191, 36, 0.7) !important;
-    background: linear-gradient(135deg, rgba(251, 191, 36, 0.15) 0%, rgba(251, 191, 36, 0.06) 100%) !important;
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 0 15px rgba(251, 191, 36, 0.2);
-}
-
-/* Seasons layout fix */
-.seasons-container {
-    flex-grow: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    min-width: 0;
 }
 
 /* IMDb Links */
@@ -169,14 +203,12 @@
     opacity: 0.8;
 }
 
-/* Star Badge pulsate */
-@keyframes star-pulsate {
-    0% { transform: scale(1); opacity: 0.8; }
-    50% { transform: scale(1.15); opacity: 1; }
-    100% { transform: scale(1); opacity: 0.8; }
-}
-
 @media (max-width: 900px) {
-    .stats-grid { grid-template-columns: repeat(2, 1fr); }
-    .card-value { font-size: 32px; }
+    .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .card-value {
+        font-size: 32px;
+    }
 }

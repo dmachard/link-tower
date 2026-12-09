@@ -7,11 +7,11 @@
 
 .link-row.downloads-grid {
     display: grid;
-    grid-template-columns: 60px 1fr 120px 160px 100px !important;
+    grid-template-columns: 60px 1fr 120px 160px 100px;
     align-items: center;
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 12px;
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: 10px;
     padding: 10px 20px;
     transition: var(--transition);
 }
@@ -19,6 +19,16 @@
 .link-row.downloads-grid:hover {
     background: rgba(255, 255, 255, 0.04);
     border-color: rgba(255, 255, 255, 0.1);
+}
+
+.link-row.active-download {
+    background: rgba(16, 185, 129, 0.04);
+    border-left: 4px solid var(--success);
+}
+
+.link-row.error-download {
+    background: rgba(239, 68, 68, 0.05);
+    border-left: 4px solid var(--error);
 }
 
 .download-name {
@@ -36,8 +46,13 @@
     color: var(--text-secondary);
 }
 
-.folder-icon { color: var(--warning); }
-.error-icon { color: var(--error); }
+.folder-icon {
+    color: var(--warning);
+}
+
+.error-icon {
+    color: var(--error);
+}
 
 .download-progress-container {
     height: 6px;
@@ -66,17 +81,8 @@
     color: var(--success);
 }
 
-.active-download {
-    background: rgba(16, 185, 129, 0.04) !important;
-    border-left: 4px solid var(--success) !important;
-}
-
-.error-download {
-    background: rgba(239, 68, 68, 0.05) !important;
-    border-left: 4px solid var(--error) !important;
-}
-
-.col-size, .col-date {
+.col-size,
+.col-date {
     font-size: 13px;
     color: var(--text-secondary);
     font-weight: 500;
@@ -88,10 +94,11 @@
     gap: 10px;
 }
 
-.btn-delete-download {
-    background: rgba(239, 68, 68, 0.05);
-    border: 1px solid rgba(239, 68, 68, 0.1);
-    color: var(--error);
+/* Download Action Buttons */
+.btn-delete-download,
+.btn-pause-download,
+.btn-resume-download,
+.btn-retry-download {
     width: 34px;
     height: 34px;
     border-radius: 10px;
@@ -102,13 +109,58 @@
     transition: var(--transition);
 }
 
+.btn-delete-download {
+    background: rgba(239, 68, 68, 0.05);
+    border: 1px solid rgba(239, 68, 68, 0.1);
+    color: var(--error);
+}
+
 .btn-delete-download:hover:not(:disabled) {
     background: var(--error);
     color: white;
     box-shadow: 0 0 15px rgba(239, 68, 68, 0.3);
 }
 
-.btn-delete-download:disabled {
+.btn-pause-download {
+    background: rgba(245, 158, 11, 0.05);
+    border: 1px solid rgba(245, 158, 11, 0.1);
+    color: var(--warning);
+}
+
+.btn-pause-download:hover:not(:disabled) {
+    background: var(--warning);
+    color: white;
+    box-shadow: 0 0 15px rgba(245, 158, 11, 0.3);
+}
+
+.btn-resume-download {
+    background: rgba(16, 185, 129, 0.05);
+    border: 1px solid rgba(16, 185, 129, 0.1);
+    color: var(--success);
+}
+
+.btn-resume-download:hover:not(:disabled) {
+    background: var(--success);
+    color: white;
+    box-shadow: 0 0 15px rgba(16, 185, 129, 0.3);
+}
+
+.btn-retry-download {
+    background: rgba(59, 130, 246, 0.05);
+    border: 1px solid rgba(59, 130, 246, 0.1);
+    color: var(--accent);
+}
+
+.btn-retry-download:hover:not(:disabled) {
+    background: var(--accent);
+    color: white;
+    box-shadow: 0 0 15px rgba(59, 130, 246, 0.3);
+}
+
+.btn-delete-download:disabled,
+.btn-pause-download:disabled,
+.btn-resume-download:disabled,
+.btn-retry-download:disabled {
     opacity: 0.3;
     cursor: not-allowed;
     filter: grayscale(1);
@@ -129,16 +181,19 @@
     color: var(--text-dim);
 }
 
-.part-progress { color: var(--success); font-weight: 700; }
+.part-progress {
+    color: var(--success);
+    font-weight: 700;
+}
 
 /* Mobile Card Layout */
 @media (max-width: 900px) {
-    .downloads-grid {
-        display: flex !important;
-        flex-direction: column !important;
-        align-items: stretch !important;
-        padding: 15px !important;
-        gap: 8px !important;
+    .link-row.downloads-grid {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        padding: 15px;
+        gap: 8px;
         position: relative;
     }
 
@@ -159,10 +214,12 @@
     }
 
     .download-progress-container {
-        margin-bottom: 25px; /* Space for text */
+        margin-bottom: 25px;
     }
 
-    .col-size, .col-date, .col-actions {
+    .col-size,
+    .col-date,
+    .col-actions {
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -170,8 +227,8 @@
         border-top: 1px solid rgba(255, 255, 255, 0.03);
     }
 
-    .col-size::before, 
-    .col-date::before, 
+    .col-size::before,
+    .col-date::before,
     .col-actions::before {
         content: attr(data-label);
         font-size: 10px;
@@ -184,57 +241,4 @@
         margin-top: 5px;
         padding-top: 10px;
     }
-}
-
-.btn-pause-download, .btn-resume-download, .btn-retry-download {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: var(--text-pure);
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transition: var(--transition);
-}
-
-.btn-pause-download {
-    background: rgba(245, 158, 11, 0.05);
-    border: 1px solid rgba(245, 158, 11, 0.1);
-    color: var(--warning);
-}
-.btn-pause-download:hover:not(:disabled) {
-    background: var(--warning);
-    color: white;
-    box-shadow: 0 0 15px rgba(245, 158, 11, 0.3);
-}
-
-.btn-resume-download {
-    background: rgba(16, 185, 129, 0.05);
-    border: 1px solid rgba(16, 185, 129, 0.1);
-    color: var(--success);
-}
-.btn-resume-download:hover:not(:disabled) {
-    background: var(--success);
-    color: white;
-    box-shadow: 0 0 15px rgba(16, 185, 129, 0.3);
-}
-
-.btn-retry-download {
-    background: rgba(59, 130, 246, 0.05);
-    border: 1px solid rgba(59, 130, 246, 0.1);
-    color: var(--accent);
-}
-.btn-retry-download:hover:not(:disabled) {
-    background: var(--accent);
-    color: white;
-    box-shadow: 0 0 15px rgba(59, 130, 246, 0.3);
-}
-
-.btn-pause-download:disabled, .btn-resume-download:disabled, .btn-retry-download:disabled {
-    opacity: 0.3;
-    cursor: not-allowed;
-    filter: grayscale(1);
 }

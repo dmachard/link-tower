@@ -9,6 +9,12 @@
     margin-bottom: 2rem;
 }
 
+.source-card {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: 10px;
+}
+
 .sources-table {
     width: 100%;
     border-collapse: collapse;
@@ -43,8 +49,16 @@
     text-align: center;
     width: 40px;
 }
-.status-up { color: var(--success); text-shadow: 0 0 10px rgba(16, 185, 129, 0.4); }
-.status-down { color: var(--error); text-shadow: 0 0 10px rgba(239, 68, 68, 0.4); }
+
+.status-up {
+    color: var(--success);
+    text-shadow: 0 0 10px rgba(16, 185, 129, 0.4);
+}
+
+.status-down {
+    color: var(--error);
+    text-shadow: 0 0 10px rgba(239, 68, 68, 0.4);
+}
 
 /* Links */
 .source-link-bold {
@@ -117,11 +131,11 @@
 
 /* Mobile Responsive Cards */
 @media (max-width: 768px) {
-    .sources-table, 
-    .sources-table thead, 
-    .sources-table tbody, 
-    .sources-table th, 
-    .sources-table td, 
+    .sources-table,
+    .sources-table thead,
+    .sources-table tbody,
+    .sources-table th,
+    .sources-table td,
     .sources-table tr {
         display: block;
     }
@@ -142,14 +156,13 @@
 
     .sources-table td {
         border: none;
-        padding-left: 50% !important;
+        padding: 10px 0 10px 50%;
         position: relative;
-        text-align: right !important;
+        text-align: right !important; /* Overrides inline text-align set by sources.js */
         min-height: 40px;
         display: flex;
         align-items: center;
         justify-content: flex-end;
-        padding: 10px 0 !important;
     }
 
     .sources-table td::before {
@@ -167,19 +180,18 @@
         letter-spacing: 0.5px;
     }
 
-    .col-status {
-        display: none !important;
+    .sources-table td.col-status {
+        display: none;
     }
 
-    .col-source {
-        border-bottom: 1px solid rgba(255, 255, 255, 0.05) !important;
-        padding-bottom: 15px !important;
-        margin-bottom: 5px !important;
-        justify-content: center !important;
-        padding-left: 0 !important;
+    .sources-table td.col-source {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        padding: 10px 0 15px;
+        margin-bottom: 5px;
+        justify-content: center;
     }
 
-    .col-source::before {
+    .sources-table td.col-source::before {
         display: none;
     }
 

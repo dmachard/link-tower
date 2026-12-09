@@ -17,7 +17,6 @@
 @import url('css/downloads.css');
 @import url('css/sources.css');
 @import url('css/quick-scan.css');
-@import url('css/theme-clean.css?v=2');
 
 /* --- Collection of Mobile Utility Overrides --- */
 @media (max-width: 600px) {
@@ -52,7 +51,7 @@
     position: fixed;
     inset: 0;
     z-index: 10000;
-    background: var(--bg-deep, #0f111a);
+    background: var(--bg-deep, #0b0b0c);
     display: flex;
     align-items: center;
     justify-content: center;

@@ -1,103 +1,145 @@
-/* Navigation Tabs */
-.view-nav {
+/* Left Sidebar */
+.sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--sidebar-w);
+    background: #111113;
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
     display: flex;
-    justify-content: flex-start;
-    align-items: center;
-    padding: 0 16px;
-    gap: 12px;
-    width: 100%;
-    margin-bottom: 0;
-    position: sticky;
-    top: var(--header-h);
-    z-index: 110;
-    background: var(--glass-heavy);
-    backdrop-filter: blur(12px);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    height: var(--nav-h);
+    flex-direction: column;
+    z-index: 120;
+    padding: 18px 12px 14px;
 }
 
-.nav-item {
+.sidebar-top {
+    padding: 4px 8px 18px;
+}
+
+.sidebar-section-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #52525b;
+    padding: 14px 10px 6px;
+    letter-spacing: 0.3px;
+}
+
+.view-nav {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 3px;
+    width: 100%;
+    overflow-y: auto;
+}
+
+.nav-item,
+.sidebar-cat-btn {
     display: flex;
     align-items: center;
     gap: 10px;
-    background: var(--glass-bg);
-    border: 1px solid var(--glass-border);
+    width: 100%;
+    padding: 9px 10px;
+    border: none;
     border-radius: var(--radius-md);
-    padding: 10px 18px;
+    background: transparent;
     color: var(--text-secondary);
-    font-weight: 700;
+    font-family: inherit;
     font-size: 13px;
+    font-weight: 500;
+    text-align: left;
     cursor: pointer;
-    transition: var(--transition);
-    backdrop-filter: blur(8px);
+    transition: background 0.15s ease, color 0.15s ease;
 }
 
-.nav-item i {
-    font-size: 14px;
-    opacity: 0.8;
+.nav-item i,
+.sidebar-cat-btn i {
+    width: 16px;
+    text-align: center;
+    font-size: 13px;
+    opacity: 0.75;
 }
 
 @media (hover: hover) {
-    .nav-item:hover {
-        background: var(--glass-highlight);
-        color: var(--text-primary);
-        transform: translateY(-2px);
-        border-color: rgba(255, 255, 255, 0.1);
+    .nav-item:hover,
+    .sidebar-cat-btn:hover {
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text-pure);
     }
 }
 
-.nav-item.active {
-    background: var(--accent-gradient);
-    border-color: transparent;
-    color: white;
-    box-shadow: 0 8px 20px var(--accent-glow);
+.nav-item.active,
+.sidebar-cat-btn.active {
+    background: #232327;
+    color: var(--text-pure);
+    font-weight: 600;
 }
 
-.nav-item.active i {
+.nav-item.active i,
+.sidebar-cat-btn.active i {
     opacity: 1;
 }
 
 .nav-count {
-    background: rgba(255, 255, 255, 0.15);
-    color: white;
-    padding: 2px 8px;
-    border-radius: 20px;
+    margin-left: auto;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-secondary);
+    border-radius: 999px;
+    padding: 1px 7px;
     font-size: 11px;
-    font-weight: 800;
-    margin-left: 2px;
+    font-weight: 600;
 }
 
-.nav-item.active .nav-count {
-    background: rgba(255, 255, 255, 0.2);
-    color: white;
+.sidebar-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 8px 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    gap: 8px;
 }
 
-/* Global Search */
+.sidebar-footer .live-label {
+    display: inline;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    color: var(--text-secondary);
+}
+
+.sidebar-footer .custom-select .select-options {
+    bottom: 100%;
+    top: auto;
+    margin-bottom: 6px;
+}
+
+/* Global Search Input */
 .global-search {
     flex: 1;
-    max-width: 400px;
-    margin-left: 40px;
+    max-width: 520px;
+    margin: 0;
     position: relative;
-    margin-right: auto;
 }
 
 .global-search input {
     width: 100%;
     height: 38px;
-    padding: 0 16px 0 42px !important;
-    background: rgba(0, 0, 0, 0.2) !important;
-    border: 1px solid var(--glass-border) !important;
-    border-radius: 40px !important;
-    color: var(--text-primary);
-    font-size: 13px !important;
+    padding: 0 16px 0 42px;
+    background: var(--glass-bg);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    color: var(--text-pure);
+    font-size: 13px;
     transition: var(--transition);
+    outline: none;
 }
 
 .global-search input:focus {
-    background: rgba(0, 0, 0, 0.4) !important;
-    border-color: var(--accent) !important;
-    box-shadow: 0 0 15px var(--accent-glow) !important;
-    outline: none;
+    background: #1c1c20;
+    border-color: rgba(255, 255, 255, 0.22);
 }
 
 .global-search .search-icon {
@@ -110,44 +152,14 @@
     pointer-events: none;
 }
 
-.nav-item i {
-    font-size: 14px;
-    opacity: 0.8;
-}
-
-.nav-item.active i {
-    opacity: 1;
-}
-
-.nav-item.active .nav-count {
-    background: rgba(255, 255, 255, 0.2);
-    color: white;
-}
-
-.mobile-nav-switcher {
-    display: none;
-}
-
-@media (max-width: 900px) {
-    .view-nav {
-        display: none !important;
-    }
-
-    .mobile-nav-switcher {
-        display: block;
-    }
-
-    .global-search {
-        margin: 0 auto;
-        max-width: 100%;
-    }
-}
 /* Toolbar Toggles (ALL, LIVE, etc.) */
 .toolbar-toggle {
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 6px 12px;
+    height: 30px;
+    margin-left: 10px;
     background: rgba(255, 255, 255, 0.03);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 40px;
@@ -155,14 +167,17 @@
     font-size: 11px;
     font-weight: 800;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-    margin-left: 10px;
-    height: 30px;
+    transition: var(--transition);
 }
 
 .toolbar-toggle i {
     font-size: 12px;
     opacity: 0.7;
+}
+
+.toolbar-toggle:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
 }
 
 .toolbar-toggle.active {
@@ -177,7 +192,21 @@
     color: #60a5fa;
 }
 
-.toolbar-toggle:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: var(--text-primary);
+.mobile-nav-switcher {
+    display: none;
+}
+
+@media (max-width: 900px) {
+    .sidebar {
+        display: none;
+    }
+
+    .mobile-nav-switcher {
+        display: block;
+    }
+
+    .global-search {
+        margin: 0 auto;
+        max-width: 100%;
+    }
 }
