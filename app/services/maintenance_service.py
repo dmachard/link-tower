@@ -4,11 +4,12 @@ from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import select, update, delete, func, or_, and_
 from app.db.database import AsyncSessionLocal
-from app.db.models import DownloadLink, ScrapedURL, MediaMetadata
+from app.db.models import DownloadHistory, DownloadLink, MediaMetadata, ScrapedURL
 from app.services.parser_service import parser_service
 from app.services.enrichment_service import enrichment_service
 from app.services.tmdb import tmdb_service
 from app.core.config import settings
+from app.core.utils import normalize_title
 from pathlib import Path
 import html
 import re
@@ -315,11 +316,6 @@ class MaintenanceService:
         """
         Enriches missing metadata and removes duplicates in the download history.
         """
-        from app.db.models import DownloadHistory, MediaMetadata
-        from app.core.utils import normalize_title
-        from app.services.parser_service import parser_service
-        from sqlalchemy import select, delete
-
         logger.info("[MAINTENANCE] Running repair on DownloadHistory...")
         async with AsyncSessionLocal() as session:
             # 1. Fetch all download history entries

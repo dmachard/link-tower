@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import DownloadLink, MediaMetadata, ScrapedURL
 from app.core.config import settings
+from app.core.link import register_link_change_listener
 from app.core.utils import format_size
+from app.services.source_service import get_source_entry_url
 
 _BY_SOURCE_CACHE = {}
 _BY_SOURCE_TTL = 30.0
@@ -356,7 +358,6 @@ class ReleaseService:
     async def _fetch_source_row_stats(db: AsyncSession, sources: list[str], novelty_threshold) -> dict:
         if not sources:
             return {}
-        from sqlalchemy import case
 
         group_key = func.coalesce(DownloadLink.imdb_id, func.lower(DownloadLink.title))
         cols = [
@@ -396,8 +397,6 @@ class ReleaseService:
 
     @staticmethod
     def _build_source_row(src: str, cat: str, items: list, row_stats: dict) -> dict:
-        from app.services.source_service import get_source_entry_url
-
         st = row_stats.get((src, cat), {})
         return {
             "source": src,
@@ -596,3 +595,4 @@ class ReleaseService:
         return {"resolutions": resolutions_map, "count": card_count}
 
 release_service = ReleaseService()
+register_link_change_listener(release_service.invalidate_cache)

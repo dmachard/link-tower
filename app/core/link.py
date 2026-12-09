@@ -2,11 +2,13 @@ import asyncio
 import math
 import re
 from datetime import datetime, timedelta, timezone
-from typing import List
+from typing import Callable, List
+import sqlalchemy.exc
 from sqlalchemy import func, or_, update
 from sqlalchemy.future import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.db.models import DownloadLink
+from app.db import database
+from app.db.models import DownloadLink, ScrapedURL
 from app.core.hoster import Hoster
 from app.core.utils import format_size
 import logging
@@ -15,6 +17,12 @@ logger = logging.getLogger(__name__)
 
 _RECHECK_MIN_AGE = timedelta(hours=24)
 _RECHECK_MAX_PER_BATCH = 20
+_LINK_CHANGE_LISTENERS: List[Callable[[], None]] = []
+
+
+def register_link_change_listener(listener: Callable[[], None]) -> None:
+    if listener not in _LINK_CHANGE_LISTENERS:
+        _LINK_CHANGE_LISTENERS.append(listener)
 
 
 async def check_and_persist_links(
@@ -28,9 +36,6 @@ async def check_and_persist_links(
     """Checks URLs via Hoster, persists alive/dead status + last_checked, and invalidates release cache."""
     if not urls:
         return {}, [], [], []
-
-    from app.db.database import AsyncSessionLocal
-    from app.services.release_service import release_service
 
     results = await Hoster().check_links(urls)
     dead_urls = [u for u, r in results.items() if r.get("status") == "dead"]
@@ -80,11 +85,12 @@ async def check_and_persist_links(
         else:
             await session.flush()
     else:
-        async with AsyncSessionLocal() as db:
+        async with database.AsyncSessionLocal() as db:
             await _apply(db)
             await db.commit()
 
-    release_service.invalidate_cache()
+    for listener in _LINK_CHANGE_LISTENERS:
+        listener()
     return results, alive_urls, dead_urls, other_urls
 
 
@@ -231,7 +237,6 @@ class LinkManager:
         hv_results = await self.hoster.check_links(new_links)
         
         added_links = []
-        import sqlalchemy.exc
         
         for link in new_links:
             info = hv_results.get(link, {"status": "unknown"})
@@ -246,7 +251,6 @@ class LinkManager:
                 screenshot_path = info.get("screenshot_path")
                 html_path = info.get("html_path")
                 try:
-                    from app.db.models import ScrapedURL
                     async with session.begin_nested():
                         # We don't overwrite if it already exists, just insert/update
                         q_scraped = await session.execute(select(ScrapedURL).where(ScrapedURL.url == link))
@@ -272,7 +276,6 @@ class LinkManager:
                     logger.error(f"[LINK] Failed to record hoster error for {link}: {e}")
             else:
                 try:
-                    from app.db.models import ScrapedURL
                     async with session.begin_nested():
                         q_scraped = await session.execute(
                             select(ScrapedURL).where(ScrapedURL.url == link, ScrapedURL.source_name == "Hoster-Check")

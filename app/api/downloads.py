@@ -4,18 +4,19 @@ from typing import List
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Depends
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.link import check_and_persist_links
 from app.core.utils import format_size, get_quality_score
 from app.services.downloader import downloader_service
 from app.services.download_tasks import run_download_task
 from app.services.library_service import library_service
 from app.debrid.debrid import debrid_service
 from app.db.database import get_db, AsyncSessionLocal
-from app.db.models import DownloadHistory
+from app.db.models import DownloadHistory, DownloadLink
 from pydantic import BaseModel
 import logging
 
@@ -212,7 +213,6 @@ async def trigger_download_get(url: str, background_tasks: BackgroundTasks):
     Triggers download of one or more URLs (comma separated) via a GET request.
     Useful for RSS feeds or simple integrations.
     """
-    from fastapi.responses import RedirectResponse
     urls = [u.strip() for u in url.split(",") if u.strip()]
     if not urls:
         return RedirectResponse(url="/?error=no_urls")
@@ -230,9 +230,6 @@ async def check_links(request: CheckLinksRequest, db: AsyncSession = Depends(get
     Checks if a list of links is alive using the direct Hoster service and persists status/last_checked.
     Skips links already checked within the last 24h unless force=True.
     """
-    from app.core.link import check_and_persist_links
-    from app.db.models import DownloadLink
-
     result = {}
     urls_to_check = list(request.urls)
 
@@ -273,8 +270,6 @@ _SOURCE_CHECK_JOBS = {}
 
 
 async def _check_source_links_bg(job_key: str, source: str, urls: List[str]):
-    from app.core.link import check_and_persist_links
-
     try:
         _, alive_urls, dead_urls, other_urls = await check_and_persist_links(
             urls,
@@ -297,8 +292,6 @@ async def get_source_check_status(source: str, category: str | None = None):
 @router.post("/sources/check-links")
 async def check_source_links(request: SourceCheckRequest, db: AsyncSession = Depends(get_db)):
     """Queues a background check for the oldest alive links of a source."""
-    from app.db.models import DownloadLink
-
     job_key = f"{request.source}:{request.category or ''}"
     if _SOURCE_CHECK_JOBS.get(job_key, {}).get("running"):
         return {"status": "running", "queued": _SOURCE_CHECK_JOBS[job_key].get("queued", 0)}

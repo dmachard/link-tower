@@ -1,15 +1,34 @@
-import aiohttp
 import asyncio
+import logging
 import os
 import re
-from typing import List, Optional
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import List, Optional
+from sqlalchemy import select
+
 from app.core.config import settings
-from app.services.extraction import extraction_service
 from app.db.database import get_db_ctx
-import logging
+from app.db.models import ActiveDownload, DownloadHistory, MediaTechMeta
+from app.services import download_policy, download_transport
+from app.services.extraction import extraction_service
+from app.services.library_service import library_service
+from app.services.parser_service import parser_service
 
 logger = logging.getLogger(__name__)
+
+
+def _build_group_state(group_name: str, status: str = "waiting") -> dict:
+    return {
+        "name": group_name,
+        "files": {},
+        "progress": 0,
+        "total": 0,
+        "downloaded": 0,
+        "status": status,
+        "extraction_triggered": False,
+    }
+
 
 class DownloaderService:
     def __init__(self, download_dir: str = settings.DOWNLOAD_DIR):
@@ -17,299 +36,26 @@ class DownloaderService:
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
         except OSError:
-            # Fallback for CI/Read-only environments
             pass
-        # Keys are group names (usually filename without .partX.rar)
-        # Value: {"files": {filename: info}, "status": ..., "progress": ...}
-        self.active_downloads = {}
+        self.active_downloads: dict = {}
         self.lock = asyncio.Lock()
 
     def _get_group_name(self, filename: str) -> str:
-        """Returns the base name for grouping parts."""
-        # Remove .part01.rar, .part1.rar patterns
-        name = re.sub(r'\.part\d+\.rar$', '', filename, flags=re.I)
-        # Also remove .rar if not multi-part
-        name = re.sub(r'\.rar$', '', name, flags=re.I)
-        return name
+        """Returns the base name for grouping multi-part RAR archives."""
+        name = re.sub(r"\.part\d+\.rar$", "", filename, flags=re.I)
+        return re.sub(r"\.rar$", "", name, flags=re.I)
 
-    def pre_register_files(self, files: List[tuple]):
-        """
-        Pre-registers a list of (url, filename) before the downloads start.
-        Ensures the UI shows the full group structure immediately.
-        """
+    def pre_register_files(self, files: List[tuple]) -> None:
+        """Pre-registers (url, filename) tuples so the UI shows full group structure immediately."""
         for _, filename in files:
-            if not filename: continue
+            if not filename:
+                continue
             group_name = self._get_group_name(filename)
-            if group_name not in self.active_downloads:
-                self.active_downloads[group_name] = {
-                    "name": group_name,
-                    "files": {},
-                    "progress": 0,
-                    "total": 0,
-                    "downloaded": 0,
-                    "status": "waiting",
-                    "extraction_triggered": False
-                }
-            group = self.active_downloads[group_name]
-            if filename not in group["files"]:
-                group["files"][filename] = {
-                    "progress": 0,
-                    "total": 0,
-                    "downloaded": 0,
-                    "status": "waiting"
-                }
-
-    async def _save_to_db(self, url: str, filename: str, category: str, title: str, year: int, is_auto: bool, imdb_id: str, season: str, episode: str, resolution: str, quality: str, language: str, v_quality: str, codec: str, network: str, audio: str, channels: str, status: str):
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-
-        async with get_db_ctx() as session:
-            q = await session.execute(select(ActiveDownload).where(ActiveDownload.url == url))
-            existing = q.scalar_one_or_none()
-            if existing:
-                existing.filename = filename
-                existing.category = category
-                existing.title = title
-                existing.year = year
-                existing.is_auto = is_auto
-                existing.imdb_id = imdb_id
-                existing.season = season
-                existing.episode = episode
-                existing.resolution = resolution
-                existing.quality = quality
-                existing.language = language
-                existing.v_quality = v_quality
-                existing.codec = codec
-                existing.network = network
-                existing.audio = audio
-                existing.channels = channels
-                existing.status = status
-            else:
-                session.add(ActiveDownload(
-                    url=url, filename=filename, category=category, title=title,
-                    year=year, is_auto=is_auto, imdb_id=imdb_id, season=season,
-                    episode=episode, resolution=resolution, quality=quality,
-                    language=language, v_quality=v_quality, codec=codec,
-                    network=network, audio=audio, channels=channels, status=status
-                ))
-            await session.commit()
-
-    async def _update_db_status(self, url: str, status: str, error_msg: str = None):
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-
-        async with get_db_ctx() as session:
-            q = await session.execute(select(ActiveDownload).where(ActiveDownload.url == url))
-            existing = q.scalar_one_or_none()
-            if existing:
-                existing.status = status
-                existing.error = error_msg
-            await session.commit()
-
-    async def _delete_from_db(self, url: str):
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-
-        async with get_db_ctx() as session:
-            q = await session.execute(select(ActiveDownload).where(ActiveDownload.url == url))
-            existing = q.scalar_one_or_none()
-            if existing:
-                await session.delete(existing)
-            await session.commit()
-
-    async def pause_group(self, group_name: str):
-        if group_name in self.active_downloads:
-            group = self.active_downloads[group_name]
-            group["status"] = "paused"
-            for fn in group["files"]:
-                group["files"][fn]["status"] = "paused"
-
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-
-        async with get_db_ctx() as session:
-            q = await session.execute(select(ActiveDownload))
-            rows = q.scalars().all()
-            for row in rows:
-                if self._get_group_name(row.filename) == group_name:
-                    row.status = "paused"
-            await session.commit()
-
-    async def resume_group(self, group_name: str):
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-
-        async with get_db_ctx() as session:
-            q = await session.execute(select(ActiveDownload))
-            rows = q.scalars().all()
-            group_rows = [row for row in rows if self._get_group_name(row.filename) == group_name]
-            
-            if not group_rows:
-                return
-
-            if group_name in self.active_downloads:
-                group = self.active_downloads[group_name]
-                group["status"] = "waiting"
-                for fn in group["files"]:
-                    group["files"][fn]["status"] = "waiting"
-
-            for row in group_rows:
-                row.status = "waiting"
-                row.error = None
-            await session.commit()
-
-            # Trigger background downloads
-            for row in group_rows:
-                asyncio.create_task(self.download_file(
-                    row.url, row.filename, category=row.category, title=row.title,
-                    year=row.year, is_auto=row.is_auto, imdb_id=row.imdb_id,
-                    season=row.season, episode=row.episode, resolution=row.resolution,
-                    quality=row.quality, language=row.language, v_quality=row.v_quality,
-                    codec=row.codec, network=row.network, audio=row.audio,
-                    channels=row.channels
-                ))
-
-    async def delete_group(self, group_name: str):
-        if group_name in self.active_downloads:
-            self.active_downloads[group_name]["status"] = "paused"
-            for fn in self.active_downloads[group_name]["files"]:
-                self.active_downloads[group_name]["files"][fn]["status"] = "paused"
-
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-
-        async with get_db_ctx() as session:
-            q = await session.execute(select(ActiveDownload))
-            rows = q.scalars().all()
-            for row in rows:
-                if self._get_group_name(row.filename) == group_name:
-                    await session.delete(row)
-            await session.commit()
-
-        self.active_downloads.pop(group_name, None)
-
-    async def resume_active_downloads(self):
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-
-        async with get_db_ctx() as session:
-            q = await session.execute(select(ActiveDownload))
-            rows = q.scalars().all()
-            
-            if not rows:
-                return
-
-            logger.info(f"[DOWNLOADER] Found {len(rows)} active downloads in database on startup.")
-            
-            for row in rows:
-                group_name = self._get_group_name(row.filename)
-                if group_name not in self.active_downloads:
-                    self.active_downloads[group_name] = {
-                        "name": group_name,
-                        "files": {},
-                        "progress": 0,
-                        "total": 0,
-                        "downloaded": 0,
-                        "status": row.status if row.status == "paused" else "waiting",
-                        "extraction_triggered": False
-                    }
-                
-                file_path = self.download_dir / row.filename
-                downloaded = file_path.stat().st_size if file_path.exists() else 0
-                
-                self.active_downloads[group_name]["files"][row.filename] = {
-                    "progress": 0,
-                    "total": 0,
-                    "downloaded": downloaded,
-                    "status": row.status if row.status == "paused" else "waiting"
-                }
-
-            for row in rows:
-                if row.status != "paused":
-                    row.status = "waiting"
-                    row.error = None
-                    
-                    asyncio.create_task(self.download_file(
-                        row.url, row.filename, category=row.category, title=row.title,
-                        year=row.year, is_auto=row.is_auto, imdb_id=row.imdb_id,
-                        season=row.season, episode=row.episode, resolution=row.resolution,
-                        quality=row.quality, language=row.language, v_quality=row.v_quality,
-                        codec=row.codec, network=row.network, audio=row.audio,
-                        channels=row.channels
-                    ))
-            
-            await session.commit()
-
-    async def download_file(self, url: str, filename: str = None, category: str = None, title: str = None, year: int = None, is_auto: bool = False, imdb_id: str = None, season: str = None, episode: str = None, resolution: str = None, quality: str = None, language: str = None, v_quality: str = None, codec: str = None, network: str = None, audio: str = None, channels: str = None) -> str:
-        """
-        Downloads a file from a URL to the download directory with resume support and retries.
-        Uses a global lock to ensure sequential downloads (one by one).
-        """
-        # Save to DB as 'waiting' before entering lock to persist queue state
-        try:
-            fn = filename
-            if not fn:
-                fn = os.path.basename(url.split('?')[0]) or "unknown_file"
-            await self._save_to_db(url, fn, category, title, year, is_auto, imdb_id, season, episode, resolution, quality, language, v_quality, codec, network, audio, channels, "waiting")
-        except Exception as e:
-            logger.error(f"[DOWNLOADER] Error saving initial waiting state to DB: {e}")
-
-        # Check if we should cancel any currently running lower-quality downloads
-        if title or imdb_id:
-            try:
-                from app.db.models import ActiveDownload
-                from sqlalchemy import select
-                from app.core.utils import get_quality_score, normalize_title
-                from app.services.parser_service import parser_service
-
-                current_score = get_quality_score(resolution, language, v_quality, quality, audio, codec)
-
-                async with get_db_ctx() as session:
-                    q = await session.execute(
-                        select(ActiveDownload).where(
-                            ActiveDownload.url != url,
-                            ActiveDownload.status == "downloading"
-                        )
-                    )
-                    downloading_rows = q.scalars().all()
-                    
-                    for row in downloading_rows:
-                        match = parser_service.matches_media(
-                            row.title,
-                            title,
-                            candidate_year=row.year,
-                            target_year=year,
-                            candidate_imdb_id=row.imdb_id,
-                            target_imdb_id=imdb_id,
-                            candidate_category=row.category,
-                            target_category=category,
-                            candidate_season=row.season,
-                            target_season=season,
-                            candidate_episode=row.episode,
-                            target_episode=episode,
-                            fallback_on_imdb_mismatch=False,
-                        )
-                        if match:
-                            row_score = get_quality_score(
-                                row.resolution, row.language, row.v_quality, row.quality, row.audio, row.codec
-                            )
-                            if current_score > row_score:
-                                logger.info(f"[DOWNLOADER] Cancelling active lower-quality download {row.filename} (score {row_score}) in favor of better version {fn} (score {current_score})")
-                                # 1. Set status in DB to cancelled / delete it
-                                await self._delete_from_db(row.url)
-                                
-                                # 2. Set status in memory active_downloads to cancelled
-                                r_group_name = self._get_group_name(row.filename)
-                                if r_group_name in self.active_downloads:
-                                    group = self.active_downloads[r_group_name]
-                                    group["status"] = "cancelled"
-                                    if row.filename in group["files"]:
-                                        group["files"][row.filename]["status"] = "cancelled"
-            except Exception as e:
-                logger.error(f"[DOWNLOADER] Error checking/cancelling active lower-quality downloads: {e}")
-
-        async with self.lock:
-            return await self._do_download(url, filename, category, title, year, is_auto, imdb_id, season, episode, resolution, quality, language, v_quality, codec, network, audio, channels)
+            group = self.active_downloads.setdefault(group_name, _build_group_state(group_name, "waiting"))
+            group["files"].setdefault(
+                filename,
+                {"progress": 0, "total": 0, "downloaded": 0, "status": "waiting"},
+            )
 
     def _remove_from_active(self, group_name: str, filename: str) -> None:
         if group_name in self.active_downloads:
@@ -318,362 +64,258 @@ class DownloaderService:
             if not group["files"]:
                 self.active_downloads.pop(group_name, None)
 
-    async def _resolve_remote_metadata(self, url: str, filename: str, is_youtube: bool) -> tuple[int, str]:
-        total_size = 0
-        if not is_youtube:
-            async with aiohttp.ClientSession() as session:
-                try:
-                    async with session.head(url, allow_redirects=True, timeout=10) as resp:
-                        if resp.status == 200:
-                            total_size = int(resp.headers.get("Content-Length", 0))
-                            if not filename:
-                                cd = resp.headers.get("Content-Disposition")
-                                if cd and "filename=" in cd:
-                                    filename = cd.split("filename=")[1].strip('"')
-                                else:
-                                    filename = os.path.basename(url.split("?")[0])
-                except Exception as e:
-                    logger.error(f"[DOWNLOADER] HEAD request failed for {url}: {e}")
+    async def _save_to_db(self, url: str, filename: str, meta: MediaTechMeta, status: str) -> None:
+        async with get_db_ctx() as session:
+            q = await session.execute(select(ActiveDownload).where(ActiveDownload.url == url))
+            existing = q.scalar_one_or_none()
+            if existing:
+                existing.filename = filename
+                meta.apply_to(existing)
+                existing.status = status
+            else:
+                session.add(ActiveDownload(url=url, filename=filename, status=status, **meta.to_orm_kwargs()))
+            await session.commit()
 
-        if not filename:
-            filename = os.path.basename(url.split("?")[0]) or "unknown_file"
-        return total_size, filename
+    async def _update_db_status(self, url: str, status: str, error_msg: Optional[str] = None) -> None:
+        async with get_db_ctx() as session:
+            q = await session.execute(select(ActiveDownload).where(ActiveDownload.url == url))
+            existing = q.scalar_one_or_none()
+            if existing:
+                existing.status = status
+                existing.error = error_msg
+            await session.commit()
+
+    async def _delete_from_db(self, url: str) -> None:
+        async with get_db_ctx() as session:
+            q = await session.execute(select(ActiveDownload).where(ActiveDownload.url == url))
+            existing = q.scalar_one_or_none()
+            if existing:
+                await session.delete(existing)
+            await session.commit()
+
+    def _set_memory_group_status(self, group_name: str, status: str) -> None:
+        if group_name in self.active_downloads:
+            group = self.active_downloads[group_name]
+            group["status"] = status
+            for fn in group["files"]:
+                group["files"][fn]["status"] = status
+
+    async def pause_group(self, group_name: str) -> None:
+        self._set_memory_group_status(group_name, "paused")
+        async with get_db_ctx() as session:
+            rows = (await session.execute(select(ActiveDownload))).scalars().all()
+            for row in rows:
+                if self._get_group_name(row.filename) == group_name:
+                    row.status = "paused"
+            await session.commit()
+
+    async def resume_group(self, group_name: str) -> None:
+        async with get_db_ctx() as session:
+            rows = (await session.execute(select(ActiveDownload))).scalars().all()
+            group_rows = [row for row in rows if self._get_group_name(row.filename) == group_name]
+            if not group_rows:
+                return
+
+            self._set_memory_group_status(group_name, "waiting")
+            for row in group_rows:
+                row.status = "waiting"
+                row.error = None
+            await session.commit()
+
+            for row in group_rows:
+                asyncio.create_task(
+                    self.download_file(row.url, row.filename, meta=MediaTechMeta.from_orm(row))
+                )
+
+    async def delete_group(self, group_name: str) -> None:
+        self._set_memory_group_status(group_name, "paused")
+        async with get_db_ctx() as session:
+            rows = (await session.execute(select(ActiveDownload))).scalars().all()
+            for row in rows:
+                if self._get_group_name(row.filename) == group_name:
+                    await session.delete(row)
+            await session.commit()
+        self.active_downloads.pop(group_name, None)
+
+    async def resume_active_downloads(self) -> None:
+        async with get_db_ctx() as session:
+            rows = (await session.execute(select(ActiveDownload))).scalars().all()
+            if not rows:
+                return
+
+            logger.info(f"[DOWNLOADER] Found {len(rows)} active downloads in database on startup.")
+            for row in rows:
+                group_name = self._get_group_name(row.filename)
+                row_status = "paused" if row.status == "paused" else "waiting"
+                group = self.active_downloads.setdefault(group_name, _build_group_state(group_name, row_status))
+                file_path = self.download_dir / row.filename
+                downloaded = file_path.stat().st_size if file_path.exists() else 0
+                group["files"][row.filename] = {
+                    "progress": 0,
+                    "total": 0,
+                    "downloaded": downloaded,
+                    "status": row_status,
+                }
+
+            for row in rows:
+                if row.status != "paused":
+                    row.status = "waiting"
+                    row.error = None
+                    asyncio.create_task(
+                        self.download_file(row.url, row.filename, meta=MediaTechMeta.from_orm(row))
+                    )
+            await session.commit()
+
+    @staticmethod
+    def _resolve_meta(
+        meta: Optional[MediaTechMeta],
+        category: Optional[str] = None,
+        title: Optional[str] = None,
+        year: Optional[int] = None,
+        is_auto: bool = False,
+        imdb_id: Optional[str] = None,
+        season: Optional[str] = None,
+        episode: Optional[str] = None,
+        resolution: Optional[str] = None,
+        quality: Optional[str] = None,
+        language: Optional[str] = None,
+        v_quality: Optional[str] = None,
+        codec: Optional[str] = None,
+        network: Optional[str] = None,
+        audio: Optional[str] = None,
+        channels: Optional[str] = None,
+    ) -> MediaTechMeta:
+        if meta is not None:
+            return meta
+        return MediaTechMeta(
+            category=category, title=title, year=year, imdb_id=imdb_id,
+            season=season, episode=episode, resolution=resolution, quality=quality,
+            language=language, v_quality=v_quality, codec=codec, network=network,
+            audio=audio, channels=channels, is_auto=is_auto,
+        )
+
+    async def _cancel_superseded_running(self, url: str, fn: str, meta: MediaTechMeta) -> None:
+        try:
+            async with get_db_ctx() as session:
+                superseded = await download_policy.find_superseded_active_rows(session, url, meta)
+            for row, row_score, current_score in superseded:
+                logger.info(
+                    f"[DOWNLOADER] Cancelling active lower-quality download {row.filename} "
+                    f"(score {row_score}) in favor of better version {fn} (score {current_score})"
+                )
+                await self._delete_from_db(row.url)
+                r_group_name = self._get_group_name(row.filename)
+                if r_group_name in self.active_downloads:
+                    group = self.active_downloads[r_group_name]
+                    group["status"] = "cancelled"
+                    if row.filename in group["files"]:
+                        group["files"][row.filename]["status"] = "cancelled"
+        except Exception as e:
+            logger.error(f"[DOWNLOADER] Error checking/cancelling active lower-quality downloads: {e}")
+
+    async def download_file(
+        self,
+        url: str,
+        filename: Optional[str] = None,
+        category: Optional[str] = None,
+        title: Optional[str] = None,
+        year: Optional[int] = None,
+        is_auto: bool = False,
+        imdb_id: Optional[str] = None,
+        season: Optional[str] = None,
+        episode: Optional[str] = None,
+        resolution: Optional[str] = None,
+        quality: Optional[str] = None,
+        language: Optional[str] = None,
+        v_quality: Optional[str] = None,
+        codec: Optional[str] = None,
+        network: Optional[str] = None,
+        audio: Optional[str] = None,
+        channels: Optional[str] = None,
+        *,
+        meta: Optional[MediaTechMeta] = None,
+    ) -> Optional[str]:
+        """Downloads a file sequentially with resume, retries, and quality upgrade arbitration."""
+        resolved = self._resolve_meta(
+            meta, category, title, year, is_auto, imdb_id, season, episode,
+            resolution, quality, language, v_quality, codec, network, audio, channels,
+        )
+        fn = filename or os.path.basename(url.split("?")[0]) or "unknown_file"
+        try:
+            await self._save_to_db(url, fn, resolved, "waiting")
+        except Exception as e:
+            logger.error(f"[DOWNLOADER] Error saving initial waiting state to DB: {e}")
+
+        if resolved.title or resolved.imdb_id:
+            await self._cancel_superseded_running(url, fn, resolved)
+
+        async with self.lock:
+            return await self._do_download(url, filename, meta=resolved)
 
     async def _should_skip_for_better_active(
-        self, url: str, filename: str, group_name: str,
-        category: str, title: str, year: int, imdb_id: str,
-        season: str, episode: str, resolution: str, quality: str,
-        language: str, v_quality: str, codec: str, audio: str,
+        self, url: str, filename: str, group_name: str, meta: MediaTechMeta
     ) -> bool:
-        from app.db.models import ActiveDownload
-        from sqlalchemy import select
-        from app.core.utils import get_quality_score
-        from app.services.parser_service import parser_service
-
-        current_score = get_quality_score(resolution, language, v_quality, quality, audio, codec)
-
         async with get_db_ctx() as session:
-            q = await session.execute(
-                select(ActiveDownload).where(
-                    ActiveDownload.url != url,
-                    ActiveDownload.status.in_(["waiting", "downloading"]),
-                )
-            )
-            active_rows = q.scalars().all()
-
-        matching_active = [
-            row
-            for row in active_rows
-            if parser_service.matches_media(
-                row.title,
-                title,
-                candidate_year=row.year,
-                target_year=year,
-                candidate_imdb_id=row.imdb_id,
-                target_imdb_id=imdb_id,
-                candidate_category=row.category,
-                target_category=category,
-                candidate_season=row.season,
-                target_season=season,
-                candidate_episode=row.episode,
-                target_episode=episode,
-            )
-        ]
-
-        for act in matching_active:
-            act_score = get_quality_score(
-                act.resolution, act.language, act.v_quality, act.quality, act.audio, act.codec
-            )
-            if act.status == "downloading" and act_score >= current_score:
-                reason = "downloading"
-            elif act.status == "waiting" and act_score > current_score:
-                reason = "waiting in queue"
-            else:
-                continue
-
-            logger.info(f"[DOWNLOADER] Skipping download of {filename} (score {current_score}) "
-                f"because a same/better version ({act.filename}) is {reason}.")
-            await self._delete_from_db(url)
-            self._remove_from_active(group_name, filename)
-            return True
-
-        return False
+            blocking = await download_policy.find_blocking_active_row(session, url, meta)
+        if not blocking:
+            return False
+        act, reason, current_score = blocking
+        logger.info(
+            f"[DOWNLOADER] Skipping download of {filename} (score {current_score}) "
+            f"because a same/better version ({act.filename}) is {reason}."
+        )
+        await self._delete_from_db(url)
+        self._remove_from_active(group_name, filename)
+        return True
 
     async def _already_in_library_by_metadata(
-        self, url: str, filename: str, group_name: str,
-        category: str, title: str, year: int, imdb_id: str,
-        season: str, episode: str, resolution: str, quality: str,
-        language: str, v_quality: str, codec: str, audio: str,
+        self, url: str, filename: str, group_name: str, meta: MediaTechMeta
     ) -> bool:
-        from app.db.models import DownloadHistory
-        from sqlalchemy import select
-        from app.core.utils import get_quality_score, normalize_title
-        from app.services.library_service import library_service
-        from app.services.parser_service import parser_service
-
         async with get_db_ctx() as session:
-            if imdb_id:
-                h_stmt = select(DownloadHistory).where(DownloadHistory.imdb_id == imdb_id)
-            else:
-                h_stmt = select(DownloadHistory).where(DownloadHistory.category == category)
-            if category == "series":
-                h_stmt = h_stmt.where(DownloadHistory.season == season, DownloadHistory.episode == episode)
-            existing_entries = (await session.execute(h_stmt)).scalars().all()
-
-        if not imdb_id and existing_entries:
-            existing_entries = [
-                ex
-                for ex in existing_entries
-                if parser_service.matches_media(
-                    ex.title,
-                    title,
-                    candidate_year=ex.year,
-                    target_year=year,
-                )
-            ]
-
-        if not existing_entries:
+            existing_fn = await download_policy.is_already_in_library(session, meta)
+        if not existing_fn:
             return False
+        logger.info(
+            f"[DOWNLOADER] Content '{meta.title}' already exists in library "
+            f"with same/better quality ({existing_fn}). skipping."
+        )
+        await self._delete_from_db(url)
+        self._remove_from_active(group_name, filename)
+        return True
 
-        new_score = get_quality_score(resolution, language, v_quality, quality, audio, codec)
-        for ex in existing_entries:
-            ex_score = get_quality_score(ex.resolution, ex.language, ex.v_quality, ex.quality, ex.audio, ex.codec)
-            if ex_score < new_score:
-                continue
-            lib_path = library_service.find_in_library(ex.filename)
-            if not lib_path or not lib_path.exists():
-                lib_path = library_service.find_by_metadata(ex.title, ex.year, ex.category)
-            if lib_path and lib_path.exists():
-                logger.info(f"[DOWNLOADER] Content '{title}' already exists in library "
-                    f"with same/better quality ({ex.filename}). skipping.")
-                await self._delete_from_db(url)
-                self._remove_from_active(group_name, filename)
-                return True
-
-        return False
-
-    async def _download_youtube(
-        self, url: str, file_path: Path, filename: str, group: dict, group_name: str,
-        category: str, title: str, year: int, is_auto: bool, imdb_id: str,
-        season: str, episode: str, resolution: str, quality: str, language: str,
-        v_quality: str, codec: str, network: str, audio: str, channels: str,
-    ) -> str:
-        logger.info(f"[DOWNLOADER] Downloading YouTube video {url} using yt-dlp...")
-        import yt_dlp
-
-        def ydl_hook(d):
-            if d["status"] == "downloading":
-                downloaded = d.get("downloaded_bytes", 0)
-                total = d.get("total_bytes") or d.get("total_bytes_estimate", 0)
-                if total > 0:
-                    prog = round((downloaded / total) * 100, 1)
-                    group["files"][filename] = {
-                        "progress": prog,
-                        "total": total,
-                        "downloaded": downloaded,
-                        "status": "downloading",
-                    }
-                    group["total"] = total
-                    group["downloaded"] = downloaded
-                    group["progress"] = prog
-
-        ydl_opts = {
-            "outtmpl": str(file_path.parent / (file_path.stem + ".%(ext)s")),
-            "format": "bestvideo+bestaudio/best",
-            "progress_hooks": [ydl_hook],
-            "quiet": True,
-            "no_warnings": True,
-            "merge_output_format": "mp4",
-        }
-
-        try:
-            loop = asyncio.get_event_loop()
-
-            def sync_download():
-                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                    ydl.download([url])
-
-            await loop.run_in_executor(None, sync_download)
-
-            actual_file_path = file_path
-            if not file_path.exists():
-                for f in file_path.parent.iterdir():
-                    if f.stem == file_path.stem and f.suffix in [".mp4", ".mkv", ".webm"]:
-                        actual_file_path = f
-                        break
-
-            if actual_file_path != file_path and actual_file_path.exists():
-                filename = actual_file_path.name
-                file_path = actual_file_path
-
-            file_size = file_path.stat().st_size if file_path.exists() else 0
-            group["files"][filename] = {"progress": 100.0, "total": file_size, "downloaded": file_size, "status": "done"}
-            group["total"] = file_size
-            group["downloaded"] = file_size
-            group["progress"] = 100.0
-
-            logger.info(f"[DOWNLOADER] YouTube download finished: {filename}")
-            return await self._finalize_download(
-                file_path, filename, group_name, category, title, year, is_auto, imdb_id,
-                season, episode, resolution, quality, language, v_quality, codec, network, audio, channels,
-            )
-        except Exception as e:
-            logger.info(f"[DOWNLOADER] YouTube download failed: {e}")
-            group["status"] = "error"
-            if filename in group["files"]:
-                group["files"][filename]["status"] = "error"
-            return None
-
-    async def _stream_http_download(
-        self, url: str, file_path: Path, filename: str, group: dict, group_name: str,
-        category: str, title: str, year: int, is_auto: bool, imdb_id: str,
-        season: str, episode: str, resolution: str, quality: str, language: str,
-        v_quality: str, codec: str, network: str, audio: str, channels: str,
-    ) -> str:
-        max_retries = 5
-        retry_delay = 2
-        attempt = 0
-        last_downloaded = 0
-
-        while attempt < max_retries:
-            if group.get("status") == "paused" or group["files"].get(filename, {}).get("status") == "paused":
-                logger.info(f"[DOWNLOADER] Download of {filename} is paused. Skipping start.")
-                return None
-
-            try:
-                await self._save_to_db(
-                    url, filename, category, title, year, is_auto, imdb_id, season, episode,
-                    resolution, quality, language, v_quality, codec, network, audio, channels, "downloading",
-                )
-
-                downloaded_on_disk = file_path.stat().st_size if file_path.exists() else 0
-                if downloaded_on_disk > last_downloaded:
-                    attempt = 0
-                last_downloaded = downloaded_on_disk
-
-                headers = {}
-                if downloaded_on_disk > 0:
-                    headers["Range"] = f"bytes={downloaded_on_disk}-"
-                    logger.info(f"[DOWNLOADER] Attempting to resume {filename} from {downloaded_on_disk} bytes (Attempt {attempt+1})")
-                else:
-                    logger.info(f"[DOWNLOADER] Starting download of {filename} (Attempt {attempt+1})")
-
-                timeout = aiohttp.ClientTimeout(total=None, connect=30, sock_read=30)
-                async with aiohttp.ClientSession(timeout=timeout) as session:
-                    async with session.get(url, headers=headers) as response:
-                        if response.status not in [200, 206]:
-                            logger.error(f"[DOWNLOADER] Failed to download {url}: HTTP {response.status}")
-                            attempt += 1
-                            if attempt >= max_retries:
-                                await self._update_db_status(url, "error", f"HTTP {response.status}")
-                                return None
-                            await asyncio.sleep(retry_delay * attempt)
-                            continue
-
-                        is_resume = response.status == 206
-                        if not is_resume:
-                            downloaded_on_disk = 0
-
-                        content_length = int(response.headers.get("Content-Length", 0))
-                        total_size = content_length + downloaded_on_disk if is_resume else content_length
-
-                        file_info = group["files"].get(filename, {})
-                        old_total = file_info.get("total", 0)
-                        group["files"][filename] = {
-                            "progress": file_info.get("progress", 0),
-                            "total": total_size,
-                            "downloaded": downloaded_on_disk,
-                            "status": "downloading",
-                        }
-                        if old_total == 0:
-                            group["total"] += total_size
-
-                        is_paused, is_cancelled = await self._write_response_chunks(
-                            response, file_path, filename, group, total_size, is_resume
-                        )
-
-                        if is_paused:
-                            logger.info(f"[DOWNLOADER] Cleanly paused download of {filename}")
-                            group["status"] = "paused"
-                            group["files"][filename]["status"] = "paused"
-                            await self._update_db_status(url, "paused")
-                            return None
-
-                        if is_cancelled:
-                            logger.info(f"[DOWNLOADER] Cancelled download of {filename} (superseded by better version)")
-                            try:
-                                if file_path.exists():
-                                    file_path.unlink()
-                            except Exception as e:
-                                logger.error(f"[DOWNLOADER] Error deleting cancelled file: {e}")
-                            self._remove_from_active(group_name, filename)
-                            return None
-
-                        logger.info(f"[DOWNLOADER] Finished download of {filename}")
-                        group["files"][filename]["progress"] = 100
-                        group["files"][filename]["status"] = "done"
-                        await self._delete_from_db(url)
-                        return await self._finalize_download(
-                            file_path, filename, group_name, category, title, year, is_auto, imdb_id,
-                            season, episode, resolution, quality, language, v_quality, codec, network, audio, channels,
-                        )
-
-            except (aiohttp.ClientPayloadError, aiohttp.ClientConnectorError, asyncio.TimeoutError) as e:
-                logger.error(f"[DOWNLOADER] Connection error during {filename} (attempt {attempt+1}): {e}")
-                attempt += 1
-                if attempt >= max_retries:
-                    msg = f"Download failed after {max_retries} attempts: {e}"
-                    group["status"] = "error"
-                    group["error"] = msg
-                    await self._update_db_status(url, "error", msg)
-                    return None
-                await asyncio.sleep(retry_delay * attempt)
-            except Exception as e:
-                logger.error(f"[DOWNLOADER] Unexpected exception during download of {url}: {e}")
-                group["status"] = "error"
-                group["error"] = str(e)
-                await self._update_db_status(url, "error", str(e))
-                return None
-
-        return None
-
-    async def _write_response_chunks(
-        self, response, file_path: Path, filename: str, group: dict, total_size: int, is_resume: bool
-    ) -> tuple[bool, bool]:
-        mode = "ab" if is_resume else "wb"
-        is_paused = False
-        is_cancelled = False
-        with open(file_path, mode) as f:
-            async for chunk in response.content.iter_chunked(1024 * 64):
-                current_status = group["files"].get(filename, {}).get("status")
-                if group.get("status") in ["paused", "cancelled"] or current_status in ["paused", "cancelled"]:
-                    is_paused = group.get("status") == "paused" or current_status == "paused"
-                    is_cancelled = group.get("status") == "cancelled" or current_status == "cancelled"
-                    break
-
-                f.write(chunk)
-                chunk_len = len(chunk)
-                group["downloaded"] += chunk_len
-                group["files"][filename]["downloaded"] += chunk_len
-
-                if total_size > 0:
-                    group["files"][filename]["progress"] = round(
-                        (group["files"][filename]["downloaded"] / total_size) * 100, 1
-                    )
-                if group["total"] > 0:
-                    group["progress"] = round((group["downloaded"] / group["total"]) * 100, 1)
-
-        return is_paused, is_cancelled
-
-    async def _do_download(self, url: str, filename: str = None, category: str = None, title: str = None, year: int = None, is_auto: bool = False, imdb_id: str = None, season: str = None, episode: str = None, resolution: str = None, quality: str = None, language: str = None, v_quality: str = None, codec: str = None, network: str = None, audio: str = None, channels: str = None) -> str:
-        is_youtube = "youtube.com/" in url or "youtu.be/" in url
-        total_size, filename = await self._resolve_remote_metadata(url, filename, is_youtube)
+    async def _do_download(
+        self,
+        url: str,
+        filename: Optional[str] = None,
+        category: Optional[str] = None,
+        title: Optional[str] = None,
+        year: Optional[int] = None,
+        is_auto: bool = False,
+        imdb_id: Optional[str] = None,
+        season: Optional[str] = None,
+        episode: Optional[str] = None,
+        resolution: Optional[str] = None,
+        quality: Optional[str] = None,
+        language: Optional[str] = None,
+        v_quality: Optional[str] = None,
+        codec: Optional[str] = None,
+        network: Optional[str] = None,
+        audio: Optional[str] = None,
+        channels: Optional[str] = None,
+        *,
+        meta: Optional[MediaTechMeta] = None,
+    ) -> Optional[str]:
+        resolved = self._resolve_meta(
+            meta, category, title, year, is_auto, imdb_id, season, episode,
+            resolution, quality, language, v_quality, codec, network, audio, channels,
+        )
+        is_youtube = download_transport.is_youtube_url(url)
+        total_size, filename = await download_transport.resolve_remote_metadata(url, filename, is_youtube)
         file_path = self.download_dir / filename
         group_name = self._get_group_name(filename)
 
-        if (title or imdb_id) and await self._should_skip_for_better_active(
-            url, filename, group_name, category, title, year, imdb_id,
-            season, episode, resolution, quality, language, v_quality, codec, audio,
+        if (resolved.title or resolved.imdb_id) and await self._should_skip_for_better_active(
+            url, filename, group_name, resolved
         ):
             return None
 
@@ -685,7 +327,6 @@ class DownloaderService:
                 exists_complete = True
                 await self._delete_from_db(url)
 
-        from app.services.library_service import library_service
         if not exists_complete:
             lib_path = library_service.find_in_library(filename)
             if lib_path and lib_path.exists():
@@ -695,27 +336,18 @@ class DownloaderService:
                     exists_complete = True
                     await self._delete_from_db(url)
 
-        if not exists_complete and (title or imdb_id) and await self._already_in_library_by_metadata(
-            url, filename, group_name, category, title, year, imdb_id,
-            season, episode, resolution, quality, language, v_quality, codec, audio,
+        if not exists_complete and (resolved.title or resolved.imdb_id) and await self._already_in_library_by_metadata(
+            url, filename, group_name, resolved
         ):
             return None
 
-        if group_name not in self.active_downloads:
-            self.active_downloads[group_name] = {
-                "name": group_name,
-                "files": {},
-                "progress": 0,
-                "total": 0,
-                "downloaded": 0,
-                "status": "downloading",
-                "extraction_triggered": False,
-            }
-        group = self.active_downloads[group_name]
+        group = self.active_downloads.setdefault(group_name, _build_group_state(group_name, "downloading"))
 
         if exists_complete:
             if filename not in group["files"]:
-                group["files"][filename] = {"progress": 100, "total": total_size, "downloaded": total_size, "status": "done"}
+                group["files"][filename] = {
+                    "progress": 100, "total": total_size, "downloaded": total_size, "status": "done"
+                }
                 group["total"] += total_size
                 group["downloaded"] += total_size
             else:
@@ -725,109 +357,97 @@ class DownloaderService:
                 group["progress"] = round((group["downloaded"] / group["total"]) * 100, 1)
 
             await self._delete_from_db(url)
-            return await self._finalize_download(
-                file_path, filename, group_name, category, title, year, is_auto, imdb_id,
-                season, episode, resolution, quality, language, v_quality, codec, network, audio, channels,
-            )
+            return await self._finalize_download(file_path, filename, group_name, meta=resolved)
 
         if is_youtube:
-            return await self._download_youtube(
-                url, file_path, filename, group, group_name, category, title, year, is_auto, imdb_id,
-                season, episode, resolution, quality, language, v_quality, codec, network, audio, channels,
-            )
+            yt_res = await download_transport.download_youtube(url, file_path, filename, group)
+            if not yt_res:
+                return None
+            final_path, final_name = yt_res
+            return await self._finalize_download(final_path, final_name, group_name, meta=resolved)
 
-        if group["status"] not in ["extracting", "error"]:
+        if group["status"] not in ("extracting", "error"):
             group["status"] = "downloading"
 
-        return await self._stream_http_download(
-            url, file_path, filename, group, group_name, category, title, year, is_auto, imdb_id,
-            season, episode, resolution, quality, language, v_quality, codec, network, audio, channels,
+        completed = await download_transport.stream_http_download(
+            url,
+            file_path,
+            filename,
+            group,
+            on_attempt_start=lambda: self._save_to_db(url, filename, resolved, "downloading"),
+            on_status_change=lambda st, err: self._update_db_status(url, st, err),
+            on_completed=lambda: self._delete_from_db(url),
+            on_cancelled=lambda: self._remove_from_active(group_name, filename),
         )
+        if not completed:
+            return None
+        return await self._finalize_download(file_path, filename, group_name, meta=resolved)
 
-    async def _record_download_history(
-        self, filename: str, category: str, title: str, year: int, is_auto: bool,
-        imdb_id: str, season: str, episode: str, resolution: str, quality: str,
-        language: str, v_quality: str, codec: str, network: str, audio: str, channels: str,
-    ) -> None:
-        from app.db.models import DownloadHistory
-        from sqlalchemy import select
-        from datetime import datetime, timezone
-
+    async def _record_download_history(self, filename: str, meta: MediaTechMeta) -> None:
         try:
             async with get_db_ctx() as session:
                 stmt = select(DownloadHistory).where(DownloadHistory.filename == filename)
                 existing_hist = (await session.execute(stmt)).scalars().first()
 
                 if existing_hist:
-                    if title and existing_hist.title == existing_hist.filename:
-                        existing_hist.title = title
-                    if year and not existing_hist.year:
-                        existing_hist.year = year
-                    if imdb_id and not existing_hist.imdb_id:
-                        existing_hist.imdb_id = imdb_id
+                    if meta.title and existing_hist.title == existing_hist.filename:
+                        existing_hist.title = meta.title
+                    if meta.year and not existing_hist.year:
+                        existing_hist.year = meta.year
+                    if meta.imdb_id and not existing_hist.imdb_id:
+                        existing_hist.imdb_id = meta.imdb_id
                     existing_hist.download_date = datetime.now(timezone.utc)
                 else:
-                    final_title = title
-                    final_year = year
+                    final_title = meta.title
+                    final_year = meta.year
                     if not final_title or not final_year:
-                        from app.services.parser_service import parser_service
                         parsed = parser_service.parse_filename(filename)
                         final_title = final_title or parsed.get("title") or filename
                         final_year = final_year or parsed.get("year")
 
-                    session.add(
-                        DownloadHistory(
-                            title=final_title,
-                            filename=filename,
-                            category=category,
-                            year=final_year,
-                            season=season,
-                            episode=episode,
-                            resolution=resolution,
-                            quality=quality,
-                            language=language,
-                            v_quality=v_quality,
-                            codec=codec,
-                            network=network,
-                            audio=audio,
-                            channels=channels,
-                            is_auto=is_auto,
-                            imdb_id=imdb_id,
-                        )
-                    )
+                    hist_kwargs = meta.to_orm_kwargs()
+                    hist_kwargs["title"] = final_title
+                    hist_kwargs["year"] = final_year
+                    session.add(DownloadHistory(filename=filename, **hist_kwargs))
                 await session.commit()
         except Exception as e:
             logger.error(f"[DOWNLOADER] Error saving history for {filename}: {e}")
 
-    async def _find_old_library_filenames(self, category: str, title: str, year: int, imdb_id: str) -> list[str]:
-        from app.db.models import DownloadHistory
-        from sqlalchemy import select, and_
-        from app.core.utils import normalize_title
-
+    async def _find_old_library_filenames(self, meta: MediaTechMeta) -> List[str]:
         try:
             async with get_db_ctx() as session:
-                if imdb_id:
-                    h_stmt = select(DownloadHistory).where(DownloadHistory.imdb_id == imdb_id)
-                else:
-                    h_stmt = select(DownloadHistory).where(
-                        and_(DownloadHistory.year == year, DownloadHistory.category == category)
-                    )
-                entries = (await session.execute(h_stmt)).scalars().all()
-                if not title:
-                    return [ex.filename for ex in entries]
-
-                from app.services.parser_service import parser_service
-                target_norm = normalize_title(parser_service.parse_filename(title).get("title", title))
-                return [
-                    ex.filename
-                    for ex in entries
-                    if normalize_title(parser_service.parse_filename(ex.title).get("title", ex.title)) == target_norm
-                ]
+                return await download_policy.find_old_library_filenames(session, meta)
         except Exception as e:
             logger.error(f"[DOWNLOADER] Error fetching old versions: {e}")
             return []
 
-    async def _finalize_download(self, file_path: Path, filename: str, group_name: str, category: str, title: str, year: int, is_auto: bool = False, imdb_id: str = None, season: str = None, episode: str = None, resolution: str = None, quality: str = None, language: str = None, v_quality: str = None, codec: str = None, network: str = None, audio: str = None, channels: str = None) -> str:
+    async def _finalize_download(
+        self,
+        file_path: Path,
+        filename: str,
+        group_name: str,
+        category: Optional[str] = None,
+        title: Optional[str] = None,
+        year: Optional[int] = None,
+        is_auto: bool = False,
+        imdb_id: Optional[str] = None,
+        season: Optional[str] = None,
+        episode: Optional[str] = None,
+        resolution: Optional[str] = None,
+        quality: Optional[str] = None,
+        language: Optional[str] = None,
+        v_quality: Optional[str] = None,
+        codec: Optional[str] = None,
+        network: Optional[str] = None,
+        audio: Optional[str] = None,
+        channels: Optional[str] = None,
+        *,
+        meta: Optional[MediaTechMeta] = None,
+    ) -> str:
+        resolved = self._resolve_meta(
+            meta, category, title, year, is_auto, imdb_id, season, episode,
+            resolution, quality, language, v_quality, codec, network, audio, channels,
+        )
         group = self.active_downloads.get(group_name)
         if not group:
             return str(file_path)
@@ -841,8 +461,13 @@ class DownloaderService:
                 group["progress"] = 100
 
                 success, promoted_files = await extraction_service.extract_archive(
-                    str(file_path), self.active_downloads,
-                    category=category, title=title, year=year, season=season, episode=episode,
+                    str(file_path),
+                    self.active_downloads,
+                    category=resolved.category,
+                    title=resolved.title,
+                    year=resolved.year,
+                    season=resolved.season,
+                    episode=resolved.episode,
                 )
                 if not success:
                     group["status"] = "error"
@@ -851,10 +476,7 @@ class DownloaderService:
 
                 group["status"] = "done"
                 for p_file in promoted_files or [filename]:
-                    await self._record_download_history(
-                        p_file, category, title, year, is_auto, imdb_id, season, episode,
-                        resolution, quality, language, v_quality, codec, network, audio, channels,
-                    )
+                    await self._record_download_history(p_file, resolved)
                 self.active_downloads.pop(group_name, None)
                 return str(file_path)
 
@@ -867,29 +489,31 @@ class DownloaderService:
                 if missing_parts:
                     group["status"] = "error"
                     group["error"] = f"Missing part(s): {', '.join(f'part{p}' for p in missing_parts)}"
-                    logger.error(f"[DOWNLOADER] Group {group_name} marked as error because of missing parts: {missing_parts}")
+                    logger.error(
+                        f"[DOWNLOADER] Group {group_name} marked as error because of missing parts: {missing_parts}"
+                    )
             return str(file_path)
 
         if group["status"] != "error":
-            if category in ["movie", "series"] and not is_archive_file and file_path.exists():
-                old_filenames = await self._find_old_library_filenames(category, title, year, imdb_id)
-                from app.services.library_service import library_service
+            if resolved.category in ("movie", "series") and not is_archive_file and file_path.exists():
+                old_filenames = await self._find_old_library_filenames(resolved)
                 await asyncio.to_thread(
                     library_service.organize_file,
-                    str(file_path), category, title=title, year=year,
-                    season=season, episode=episode, old_filenames=old_filenames,
+                    str(file_path),
+                    resolved.category,
+                    title=resolved.title,
+                    year=resolved.year,
+                    season=resolved.season,
+                    episode=resolved.episode,
+                    old_filenames=old_filenames,
                 )
 
-            await self._record_download_history(
-                filename, category, title, year, is_auto, imdb_id, season, episode,
-                resolution, quality, language, v_quality, codec, network, audio, channels,
-            )
+            await self._record_download_history(filename, resolved)
 
             if not extraction_service.is_rar(str(file_path)):
                 self._remove_from_active(group_name, filename)
 
         return str(file_path)
-
 
 
 downloader_service = DownloaderService()

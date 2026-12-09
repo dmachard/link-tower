@@ -1,56 +1,28 @@
 import asyncio
-import os
-import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from types import SimpleNamespace
+import logging
+import re
 from typing import Dict, List, Optional, Tuple
-
 from sqlalchemy import select
 
 from app.core.config import settings
-from app.core.utils import get_quality_score, normalize_title, parse_size
+from app.core.utils import normalize_title
 from app.db.database import AsyncSessionLocal
-from app.db.models import DownloadHistory, DownloadLink, MediaMetadata, ScrapedURL
+from app.db.models import DownloadLink, MediaMetadata, MediaTechMeta, ScrapedURL
 from app.debrid.debrid import debrid_service
+from app.services import download_policy, download_transport
 from app.services.downloader import downloader_service
 from app.services.parser_service import parser_service
-import logging
 
 logger = logging.getLogger(__name__)
 
-_ARCHIVE_EXTENSIONS = (".rar", ".zip", ".7z")
 
-
-def _candidate_from_parsed(parsed: dict) -> SimpleNamespace:
-    return SimpleNamespace(
-        resolution=parsed.get("resolution"),
-        language=", ".join(parsed.get("languages", [])),
-        v_quality=parsed.get("v_quality"),
-        quality=parsed.get("quality"),
-        audio=parsed.get("audio"),
-        codec=parsed.get("codec"),
-    )
-
-
-def _matches_media(
-    parsed: dict,
-    fallback_name: str,
-    target_norm: str,
-    target_year: Optional[object],
-    category: Optional[str],
-    target_season: Optional[str],
-    target_episode: Optional[str],
-) -> bool:
-    if category == "series":
-        if str(target_season) != str(parsed.get("season")) or str(target_episode) != str(parsed.get("episode")):
-            return False
-
-    item_norm = normalize_title(parsed.get("title", fallback_name))
-    if item_norm != target_norm:
-        return False
-
-    item_year = parsed.get("year")
-    return not target_year or not item_year or str(target_year) == str(item_year)
+@dataclass
+class _UrlLinkContext:
+    meta: MediaTechMeta
+    size: Optional[str] = None
+    size_bytes: Optional[int] = None
 
 
 async def _record_debrid_error(orig_url: str, error_val: object) -> None:
@@ -81,7 +53,7 @@ async def _unlock_and_deduplicate(urls: List[str]) -> List[Tuple[str, str, str]]
     logger.info(f"[API] Unlocking {len(urls)} links in parallel...")
 
     async def unlock_one(url: str) -> dict:
-        if "youtube.com/" in url or "youtu.be/" in url:
+        if download_transport.is_youtube_url(url):
             return {"status": "success", "data": {"link": url, "filename": "YouTube Video"}}
         return await debrid_service.unlock_link(url)
 
@@ -123,8 +95,8 @@ async def _unlock_and_deduplicate(urls: List[str]) -> List[Tuple[str, str, str]]
     return valid_downloads
 
 
-async def _fetch_urls_metadata(urls: List[str]) -> Dict[str, dict]:
-    url_to_meta: Dict[str, dict] = {}
+async def _fetch_urls_metadata(urls: List[str], is_auto: bool = False) -> Dict[str, _UrlLinkContext]:
+    url_to_ctx: Dict[str, _UrlLinkContext] = {}
     async with AsyncSessionLocal() as session:
         stmt = (
             select(
@@ -161,141 +133,44 @@ async def _fetch_urls_metadata(urls: List[str]) -> Dict[str, dict]:
                 title_candidates = [row.official_title, row.title_fr, row.title, row.filename]
 
             final_title = next((t for t in title_candidates if t), "Unknown-Series")
-            url_to_meta[row.url.strip()] = {
-                "category": row.category or "movie",
-                "title": final_title,
-                "year": row.year or row.year_1,
-                "imdb_id": row.imdb_id,
-                "season": row.season,
-                "episode": row.episode,
-                "resolution": row.resolution,
-                "quality": row.quality,
-                "language": row.language,
-                "v_quality": row.v_quality,
-                "codec": row.codec,
-                "network": row.network,
-                "audio": row.audio,
-                "channels": row.channels,
-                "size": row.size,
-                "size_bytes": row.size_bytes,
-            }
-
-    return url_to_meta
-
-
-async def _find_existing_versions(session, meta: dict) -> list:
-    category = meta.get("category")
-    title = meta.get("title")
-    imdb_id = meta.get("imdb_id")
-    target_season = meta.get("season")
-    target_episode = meta.get("episode")
-
-    h_stmt = select(DownloadHistory).where(DownloadHistory.category == category)
-    if category == "series":
-        h_stmt = h_stmt.where(
-            DownloadHistory.season == target_season,
-            DownloadHistory.episode == target_episode,
-        )
-    history_rows = list((await session.execute(h_stmt)).scalars().all())
-
-    target_parsed = parser_service.parse_filename(title)
-    target_norm = normalize_title(target_parsed.get("title", title))
-    target_year = target_parsed.get("year") or meta.get("year")
-
-    existing = [
-        ex
-        for ex in history_rows
-        if parser_service.matches_media(
-            ex.title,
-            title,
-            candidate_year=ex.year,
-            target_year=meta.get("year"),
-            candidate_imdb_id=ex.imdb_id,
-            target_imdb_id=imdb_id,
-        )
-    ]
-
-    if os.path.exists(settings.DOWNLOAD_DIR):
-        valid_exts = tuple(settings.VIDEO_EXTENSIONS) + _ARCHIVE_EXTENSIONS
-        for local_item in os.listdir(settings.DOWNLOAD_DIR):
-            local_path = os.path.join(settings.DOWNLOAD_DIR, local_item)
-            if not (os.path.isfile(local_path) and local_item.lower().endswith(valid_exts)):
-                continue
-            local_parsed = parser_service.parse_filename(local_item)
-            if _matches_media(local_parsed, local_item, target_norm, target_year, category, target_season, target_episode):
-                existing.append(_candidate_from_parsed(local_parsed))
-
-    try:
-        for active_group in downloader_service.active_downloads:
-            active_parsed = parser_service.parse_filename(active_group)
-            if _matches_media(active_parsed, active_group, target_norm, target_year, category, target_season, target_episode):
-                existing.append(_candidate_from_parsed(active_parsed))
-    except Exception as e:
-        logger.error(f"[API] Error checking active downloads: {e}")
-
-    return existing
-
-
-async def _should_auto_download(session, meta: dict) -> bool:
-    title = meta.get("title")
-    existing = await _find_existing_versions(session, meta)
-    if existing:
-        new_score = get_quality_score(
-            meta.get("resolution"),
-            meta.get("language"),
-            meta.get("v_quality"),
-            meta.get("quality"),
-            meta.get("audio"),
-            meta.get("codec"),
-        )
-        for ex in existing:
-            ex_score = get_quality_score(
-                ex.resolution,
-                ex.language,
-                ex.v_quality,
-                ex.quality,
-                ex.audio,
-                ex.codec,
+            meta = MediaTechMeta.from_orm(
+                row,
+                category=row.category or "movie",
+                title=final_title,
+                year=row.year or row.year_1,
+                is_auto=is_auto,
             )
-            if ex_score >= new_score:
-                logger.info(f"[API] Skipping auto-download for {title}: Already have same or better quality.")
-                return False
-        logger.info(f"[API] Upgrade detected for {title}: {meta.get('resolution')} is better than existing.")
+            url_to_ctx[row.url.strip()] = _UrlLinkContext(
+                meta=meta,
+                size=row.size,
+                size_bytes=row.size_bytes,
+            )
 
-    if settings.AUTO_DOWNLOAD_MAX_SIZE_BYTES:
-        link_size_bytes = meta.get("size_bytes")
-        if not link_size_bytes and meta.get("size"):
-            try:
-                link_size_bytes = parse_size(meta.get("size"))
-            except Exception:
-                link_size_bytes = 0
-        if link_size_bytes and link_size_bytes > settings.AUTO_DOWNLOAD_MAX_SIZE_BYTES:
-            logger.info(f"[API] Skipping auto-download for {title}: "
-                f"Size {meta.get('size')} exceeds the limit of {settings.AUTO_DOWNLOAD_LOWER_THAN}.")
-            return False
-
-    if not settings.AUTO_DOWNLOAD_SERIES_PACKS and meta.get("category") == "series":
-        if meta.get("season") and not meta.get("episode"):
-            logger.info(f"[API] Skipping auto-download for {title}: Series packs are disabled in settings.")
-            return False
-
-    return True
+    return url_to_ctx
 
 
-async def run_download_task(urls: List[str], is_auto: bool = False):
+async def run_download_task(urls: List[str], is_auto: bool = False) -> None:
     """Background task to unlock, filter, and download files."""
     valid_downloads = await _unlock_and_deduplicate(urls)
     if not valid_downloads:
         return
 
-    url_to_meta = await _fetch_urls_metadata(urls)
+    url_to_ctx = await _fetch_urls_metadata(urls, is_auto=is_auto)
 
     if is_auto:
         filtered_downloads = []
         async with AsyncSessionLocal() as session:
             for item in valid_downloads:
-                meta = url_to_meta.get(item[0].strip(), {})
-                if await _should_auto_download(session, meta):
+                ctx = url_to_ctx.get(item[0].strip()) or _UrlLinkContext(
+                    meta=MediaTechMeta(category="movie", is_auto=True)
+                )
+                if await download_policy.should_auto_download(
+                    session,
+                    ctx.meta,
+                    size=ctx.size,
+                    size_bytes=ctx.size_bytes,
+                    active_group_names=downloader_service.active_downloads.keys(),
+                ):
                     filtered_downloads.append(item)
     else:
         filtered_downloads = valid_downloads
@@ -308,27 +183,10 @@ async def run_download_task(urls: List[str], is_auto: bool = False):
 
     sem = asyncio.Semaphore(1)
 
-    async def download_one(orig_url: str, link: str, filename: str):
-        meta = url_to_meta.get(orig_url.strip(), {})
+    async def download_one(orig_url: str, link: str, filename: str) -> None:
+        ctx = url_to_ctx.get(orig_url.strip())
+        meta = ctx.meta if ctx else MediaTechMeta(category="movie", is_auto=is_auto)
         async with sem:
-            await downloader_service.download_file(
-                link,
-                filename,
-                category=meta.get("category", "movie"),
-                title=meta.get("title"),
-                year=meta.get("year"),
-                is_auto=is_auto,
-                imdb_id=meta.get("imdb_id"),
-                season=meta.get("season"),
-                episode=meta.get("episode"),
-                resolution=meta.get("resolution"),
-                quality=meta.get("quality"),
-                language=meta.get("language"),
-                v_quality=meta.get("v_quality"),
-                codec=meta.get("codec"),
-                network=meta.get("network"),
-                audio=meta.get("audio"),
-                channels=meta.get("channels"),
-            )
+            await downloader_service.download_file(link, filename, meta=meta)
 
     await asyncio.gather(*(download_one(orig, link, fname) for orig, link, fname in filtered_downloads))

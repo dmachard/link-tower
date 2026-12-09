@@ -1,7 +1,7 @@
 from typing import List, Optional
 from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel
-from app.core.scheduler import run_scrapers
+from app.core.scheduler import run_categorization, run_scrapers
 from app.core.scanner import DirectScanner
 import logging
 
@@ -48,7 +48,6 @@ async def direct_scan(request: ScanRequest, background_tasks: BackgroundTasks):
 
 @router.post("/scan/categories")
 async def scan_categories(background_tasks: BackgroundTasks):
-    from app.core.scheduler import run_categorization
     background_tasks.add_task(run_categorization)
     return {"message": "Categorization of unassigned links triggered."}
 

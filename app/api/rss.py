@@ -1,10 +1,14 @@
 from fastapi import APIRouter, Depends, Response, Query, Request
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from datetime import datetime
 import html
 import urllib.parse
 
 from app.db.database import get_db
+from app.db.models import DownloadHistory
+from app.services.parser_service import parser_service
 from app.services.release_service import release_service
 from app.core.config import settings
 
@@ -256,10 +260,6 @@ async def get_downloads_rss_feed(
     """
     Generates an RSS 2.0 feed of the download history.
     """
-    from app.db.models import DownloadHistory, MediaMetadata
-    from sqlalchemy import select
-    from sqlalchemy.orm import selectinload
-    
     stmt = select(DownloadHistory).options(
         selectinload(DownloadHistory.metadata_rel)
     ).order_by(DownloadHistory.download_date.desc()).limit(limit)
@@ -268,7 +268,6 @@ async def get_downloads_rss_feed(
     items = result.scalars().all()
 
     rss_items = []
-    from app.services.parser_service import parser_service
     for item in items:
         # Title construction
         meta = item.metadata_rel

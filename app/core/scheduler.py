@@ -1,14 +1,21 @@
 import asyncio
+import datetime
+import fcntl
+import httpx
+from pathlib import Path
 import random
+import time
 import traceback
 from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import DownloadLink
+from app.db.models import DownloadLink, MediaMetadata
 from app.core.scraper import Scraper
-from app.core.link import LinkManager
+from app.core.link import LinkManager, schedule_old_links_recheck
+from app.services import download_tasks, source_service
 from app.services.enrichment_service import enrichment_service
+from app.services.export_service import ExportService
 from app.core.config import settings
 from app.db.database import get_db_ctx
 import logging
@@ -59,7 +66,6 @@ async def run_scraper(scraper):
                         # We'll pass the IDs to be safe or just re-run for missing titles.
                         link_ids = [l.id for l in added if l.id]
                         if link_ids:
-                            from sqlalchemy import select
                             stmt = select(DownloadLink).where(DownloadLink.id.in_(link_ids))
                             res = await db.execute(stmt)
                             links_to_enrich = res.scalars().all()
@@ -159,7 +165,6 @@ async def run_scraper(scraper):
                             if should_download and exclude_genres:
                                 imdb_ids = [link.imdb_id for link in (links_to_enrich or []) if link.imdb_id]
                                 if imdb_ids:
-                                    from app.db.models import MediaMetadata
                                     meta_stmt = select(MediaMetadata).where(MediaMetadata.imdb_id.in_(imdb_ids))
                                     meta_res = await db.execute(meta_stmt)
                                     metadata_items = meta_res.scalars().all()
@@ -187,12 +192,10 @@ async def run_scraper(scraper):
                                 if isinstance(web_api, str) and web_api:
                                     asyncio.create_task(_delegate_auto_download(links))
                                 else:
-                                    from app.services.download_tasks import run_download_task
                                     # We run it in the background as a task to not block the scraper
-                                    asyncio.create_task(run_download_task(links, is_auto=True))
+                                    asyncio.create_task(download_tasks.run_download_task(links, is_auto=True))
 
                         if link_ids:
-                            from app.core.link import schedule_old_links_recheck
                             await schedule_old_links_recheck(db, links_to_enrich)
     except Exception as e:
         if isinstance(e, RuntimeError) and ("closed" in str(e).lower() or "finalized" in str(e).lower() or "no running" in str(e).lower()):
@@ -205,20 +208,17 @@ async def post_scraping_flow():
     logger.info(f"[SCHEDULER] [{datetime_now()}] Triggering categorization/enrichment...")
     async with get_db_ctx() as db:
         await enrichment_service.enrich_links(db)
-        from app.services.source_service import check_sources_novelty
-        await check_sources_novelty(db)
+        await source_service.check_sources_novelty(db)
         
     if settings.AUTO_EXPORT_ENABLED:
         logger.info(f"[SCHEDULER] [{datetime_now()}] Auto-export triggered (Type: {settings.AUTO_EXPORT_TYPE})")
         try:
-            from app.services.export_service import ExportService
             await ExportService.run_export(export_type=settings.AUTO_EXPORT_TYPE)
         except Exception as e:
             logger.error(f"[SCHEDULER] Error during auto-export: {e}")
 
 async def _delegate_auto_download(links: list):
     """Delegate auto-download from worker container to web container so active_downloads stays visible in UI."""
-    import httpx
     url = f"{settings.WEB_API_URL}/api/download"
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -228,8 +228,7 @@ async def _delegate_auto_download(links: list):
             return
     except Exception as e:
         logger.error(f"[SCHEDULER] Failed to delegate auto-download to {url} ({e}), falling back locally.")
-    from app.services.download_tasks import run_download_task
-    await run_download_task(links, is_auto=True)
+    await download_tasks.run_download_task(links, is_auto=True)
 
 
 _SCAN_LOCK: Optional[asyncio.Lock] = None
@@ -262,8 +261,6 @@ class _CrossProcessScanLock:
     @staticmethod
     def _acquire_flock():
         try:
-            import fcntl
-            from pathlib import Path
             lock_path = Path(settings.POSTER_DIR).parent / ".scan.lock"
             lock_path.parent.mkdir(parents=True, exist_ok=True)
             fd = open(lock_path, "w")
@@ -275,7 +272,6 @@ class _CrossProcessScanLock:
     @staticmethod
     def _release_flock(fd):
         try:
-            import fcntl
             fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
         except Exception:
             pass
@@ -318,8 +314,7 @@ async def run_categorization():
         await enrichment_service.enrich_links(db)
 
 def is_in_scan_window():
-    from datetime import datetime
-    now = datetime.now()
+    now = datetime.datetime.now()
     start = settings.SCAN_START_HOUR
     end = settings.SCAN_END_HOUR
     
@@ -336,7 +331,6 @@ def is_in_scan_window():
         return current_hour >= start or current_hour < end
 
 def _next_interval_seconds() -> float:
-    import random
     base = settings.SCAN_INTERVAL_MINUTES * 60
     jitter = max(0, getattr(settings, "SCAN_INTERVAL_JITTER_MINUTES", 0)) * 60
     if jitter == 0:
@@ -349,9 +343,6 @@ async def scheduler_loop():
     logger.info(f"[SCHEDULER] Starting loop with global interval: {settings.SCAN_INTERVAL_MINUTES} minutes (±{jitter_min}m jitter)")
     logger.info(f"[SCHEDULER] Global allowed window: {settings.SCAN_START_HOUR:02d}h to {settings.SCAN_END_HOUR:02d}h")
     
-    import time
-    from datetime import datetime
-    
     last_run_dates = {}  # scraper_name -> YYYY-MM-DD
     next_run_times = {}  # scraper_name -> timestamp of next scheduled run
     first_run = True
@@ -359,7 +350,7 @@ async def scheduler_loop():
     
     while True:
         try:
-            now = datetime.now()
+            now = datetime.datetime.now()
             today_str = now.strftime("%Y-%m-%d")
             current_hour = now.hour
             current_time = time.time()
@@ -459,8 +450,7 @@ async def scheduler_loop():
             await asyncio.sleep(60)
 
 def datetime_now():
-    from datetime import datetime
-    return datetime.now().strftime("%H:%M:%S")
+    return datetime.datetime.now().strftime("%H:%M:%S")
 
 def start_scheduler():
     """Starts the scheduler in the background."""

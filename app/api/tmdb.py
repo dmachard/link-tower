@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.db.models import DownloadLink, MediaMetadata
 from app.core.config import settings
+from app.services.parser_service import parser_service
+from app.services.release_service import release_service
+from app.services.tmdb import tmdb_service
 import logging
 
 logger = logging.getLogger(__name__)
@@ -31,8 +34,6 @@ async def search_tmdb(query: str, type: str = "movie", lang: str = None):
     Search TMDb for a title.
     """
     try:
-        from app.services.tmdb import tmdb_service
-        from app.services.parser_service import parser_service
         search_lang = lang or settings.DEFAULT_LANGUAGE
         if len(search_lang) == 2:
             search_lang = f"{search_lang}-{search_lang.upper()}"
@@ -78,8 +79,6 @@ async def identify_release(req: IdentificationRequest, db: AsyncSession = Depend
     Manually identify a release by providing an IMDb ID or searching TMDb.
     """
     try:
-        from app.services.tmdb import tmdb_service
-        
         # 1. Fetch metadata from TMDb
         res_data = None
         if req.imdb_id:
@@ -132,7 +131,6 @@ async def identify_release(req: IdentificationRequest, db: AsyncSession = Depend
                 link.year = existing_meta.year
         
         await db.commit()
-        from app.services.release_service import release_service
         release_service.invalidate_cache()
         return {
             "status": "success",
