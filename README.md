@@ -45,7 +45,7 @@ To keep this main README simple, all detailed documentation has been moved to th
 
 ### Generic Hosters (`config.yaml`)
 
-HTTP-based hoster checks can be configured declaratively under `hosters:` in `config/config.yaml` (specialized Python services like `1fichier.com`, `turbobit.net`, `dailyuploads.net`, and `youtube.com` remain built-in unless overridden):
+HTTP-based hoster checks can be configured declaratively under `hosters:` in `config/config.yaml`
 
 ```yaml
 hosters:
