@@ -132,6 +132,106 @@ class ReleaseService:
         return resolutions_map, len(release_cards)
 
     @staticmethod
+    @staticmethod
+    def _apply_resolution_filter(stmt, resolution: str):
+        if not resolution:
+            return stmt
+        if resolution == "2160p":
+            return stmt.where(
+                DownloadLink.resolution.ilike("2160p")
+                | DownloadLink.resolution.ilike("4K")
+                | DownloadLink.resolution.ilike("4Klight")
+                | DownloadLink.resolution.ilike("4KLIGHT")
+            )
+        return stmt.where(DownloadLink.resolution == resolution)
+
+    @staticmethod
+    def _apply_local_filter(stmt, local: bool, include_metadata: bool = True):
+        if local is None:
+            return stmt
+        if not include_metadata:
+            if local:
+                return stmt.where(or_(
+                    DownloadLink.imdb_id == None,
+                    DownloadLink.imdb_id == "N/A",
+                    DownloadLink.imdb_id.like("local%"),
+                ))
+            return stmt.where(and_(
+                DownloadLink.imdb_id != None,
+                DownloadLink.imdb_id != "N/A",
+                ~DownloadLink.imdb_id.like("local%"),
+            ))
+
+        if local:
+            return stmt.where(or_(
+                DownloadLink.imdb_id == None,
+                DownloadLink.imdb_id == "N/A",
+                and_(
+                    DownloadLink.imdb_id.like("local%"),
+                    or_(
+                        MediaMetadata.plot_fr == "Sortie Locale",
+                        MediaMetadata.plot_fr == None,
+                        MediaMetadata.plot_fr == "",
+                        MediaMetadata.plot_en == "Local Release",
+                        MediaMetadata.plot_en == None,
+                        MediaMetadata.plot_en == "",
+                    ),
+                ),
+            ))
+        return stmt.where(and_(
+            DownloadLink.imdb_id != None,
+            DownloadLink.imdb_id != "N/A",
+            or_(
+                ~DownloadLink.imdb_id.like("local%"),
+                and_(
+                    MediaMetadata.plot_fr != None,
+                    MediaMetadata.plot_fr != "",
+                    MediaMetadata.plot_fr != "Sortie Locale",
+                    MediaMetadata.plot_en != None,
+                    MediaMetadata.plot_en != "",
+                    MediaMetadata.plot_en != "Local Release",
+                ),
+            ),
+        ))
+
+    @staticmethod
+    def _is_recent_timestamp(added_dt, novelty_threshold) -> bool:
+        if not novelty_threshold or not added_dt:
+            return False
+        lc = added_dt.replace(tzinfo=timezone.utc) if added_dt.tzinfo is None else added_dt
+        return lc >= novelty_threshold
+
+    @staticmethod
+    def _count_release_sigs(links, novelty_threshold, source_filter: str = None) -> tuple[int, int]:
+        sigs = {}
+        for link in links:
+            if link.status != "alive":
+                continue
+            if source_filter and link.source_name != source_filter:
+                continue
+            sig = ReleaseService._release_sig(link.filename)
+            is_new = ReleaseService._is_recent_timestamp(link.created_at or link.last_checked, novelty_threshold)
+            sigs[sig] = sigs.get(sig, False) or is_new
+        return len(sigs), sum(1 for v in sigs.values() if v)
+
+    @staticmethod
+    async def _fetch_group_links(db: AsyncSession, g_imdb, g_lower_title, g_year, g_cat):
+        if g_imdb and not g_imdb.startswith("local"):
+            rel_stmt = select(DownloadLink).where(
+                DownloadLink.imdb_id == g_imdb,
+                DownloadLink.status.in_(["alive", "dead"]),
+            )
+        else:
+            rel_stmt = select(DownloadLink).where(
+                func.lower(DownloadLink.title) == g_lower_title,
+                DownloadLink.status.in_(["alive", "dead"]),
+                DownloadLink.year == g_year if g_year is not None else DownloadLink.year == None,
+                DownloadLink.category == g_cat if g_cat else DownloadLink.category == None,
+            )
+        rel_stmt = rel_stmt.order_by(func.coalesce(DownloadLink.created_at, DownloadLink.last_checked).desc())
+        return (await db.execute(rel_stmt)).scalars().all()
+
+    @staticmethod
     async def get_grouped_releases(
         db: AsyncSession,
         page: int = 1,
@@ -152,7 +252,6 @@ class ReleaseService:
         threshold = await ReleaseService.get_threshold(db, recent, hours)
         novelty_threshold = threshold or await ReleaseService.get_threshold(db, True, hours)
 
-        # Base statement for groups
         stmt = select(
             func.lower(DownloadLink.title).label("lower_title"),
             func.max(DownloadLink.title).label("display_title"),
@@ -166,148 +265,62 @@ class ReleaseService:
             func.max(MediaMetadata.official_title).label("official_title"),
             func.max(MediaMetadata.title_fr).label("title_fr"),
             func.max(MediaMetadata.year).label("official_year"),
-            func.coalesce(DownloadLink.imdb_id, MediaMetadata.imdb_id).label("imdb_id")
+            func.coalesce(DownloadLink.imdb_id, MediaMetadata.imdb_id).label("imdb_id"),
         ).where(DownloadLink.status.in_(["alive", "dead"]))
-        
         stmt = stmt.outerjoin(MediaMetadata, DownloadLink.imdb_id == MediaMetadata.imdb_id)
-        
+
         if q:
-            keywords = q.split()
-            for kw in keywords:
+            for kw in q.split():
                 stmt = stmt.where(or_(
                     DownloadLink.title.ilike(f"%{kw}%"),
                     DownloadLink.filename.ilike(f"%{kw}%"),
                     MediaMetadata.official_title.ilike(f"%{kw}%"),
-                    MediaMetadata.title_fr.ilike(f"%{kw}%")
+                    MediaMetadata.title_fr.ilike(f"%{kw}%"),
                 ))
         if category:
             stmt = stmt.where(DownloadLink.category == category)
         if source:
             stmt = stmt.where(DownloadLink.source_name == source)
-        if resolution:
-            if resolution == "2160p":
-                stmt = stmt.where(DownloadLink.resolution.ilike("2160p") | 
-                                  DownloadLink.resolution.ilike("4K") | 
-                                  DownloadLink.resolution.ilike("4Klight") |
-                                  DownloadLink.resolution.ilike("4KLIGHT"))
-            else:
-                stmt = stmt.where(DownloadLink.resolution == resolution)
+        stmt = ReleaseService._apply_resolution_filter(stmt, resolution)
         if year:
             stmt = stmt.where(or_(DownloadLink.year == year, MediaMetadata.year == year))
         if network:
             stmt = stmt.where(DownloadLink.network == network)
         if recent and threshold:
             stmt = stmt.where(func.coalesce(DownloadLink.created_at, DownloadLink.last_checked) >= threshold)
-        if local is not None:
-            if local:
-                stmt = stmt.where(or_(
-                    DownloadLink.imdb_id == None,
-                    DownloadLink.imdb_id == "N/A",
-                    and_(
-                        DownloadLink.imdb_id.like("local%"),
-                        or_(
-                            MediaMetadata.plot_fr == "Sortie Locale",
-                            MediaMetadata.plot_fr == None,
-                            MediaMetadata.plot_fr == "",
-                            MediaMetadata.plot_en == "Local Release",
-                            MediaMetadata.plot_en == None,
-                            MediaMetadata.plot_en == ""
-                        )
-                    )
-                ))
-            else:
-                stmt = stmt.where(and_(
-                    DownloadLink.imdb_id != None,
-                    DownloadLink.imdb_id != "N/A",
-                    or_(
-                        ~DownloadLink.imdb_id.like("local%"),
-                        and_(
-                            MediaMetadata.plot_fr != None,
-                            MediaMetadata.plot_fr != "",
-                            MediaMetadata.plot_fr != "Sortie Locale",
-                            MediaMetadata.plot_en != None,
-                            MediaMetadata.plot_en != "",
-                            MediaMetadata.plot_en != "Local Release"
-                        )
-                    )
-                ))
-            
+        stmt = ReleaseService._apply_local_filter(stmt, local, include_metadata=True)
+
         stmt = stmt.group_by(
-            func.coalesce(DownloadLink.imdb_id, func.lower(DownloadLink.title)), 
-            func.coalesce(DownloadLink.imdb_id, DownloadLink.year), 
-            DownloadLink.category
+            func.coalesce(DownloadLink.imdb_id, func.lower(DownloadLink.title)),
+            func.coalesce(DownloadLink.imdb_id, DownloadLink.year),
+            DownloadLink.category,
         )
-        
-        # Get total count
+
         total = 0
         if include_total:
-            count_stmt = select(func.count()).select_from(stmt.subquery())
-            total_result = await db.execute(count_stmt)
-            total = total_result.scalar() or 0
-        
-        # Paginate
+            total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar() or 0
+
         stmt = stmt.order_by(func.max(func.coalesce(DownloadLink.created_at, DownloadLink.last_checked)).desc())
         stmt = stmt.offset((page - 1) * limit).limit(limit)
-        
-        result = await db.execute(stmt)
-        groups = result.all()
-        
+        groups = (await db.execute(stmt)).all()
+
         items = []
         for g in groups:
             g_lower_title, g_title, g_year, g_cat, g_latest, g_poster, g_plot_en, g_plot_fr, g_rating, g_official, g_title_fr, g_off_year, g_imdb = g
-            if not g_title: continue
-            
-            # Select releases belonging to this group
-            # We handle NULLs for year and category to ensure items without metadata still group correctly
-            if g_imdb and not g_imdb.startswith('local'):
-                rel_stmt = select(DownloadLink).where(
-                    DownloadLink.imdb_id == g_imdb,
-                    DownloadLink.status.in_(["alive", "dead"])
-                )
-            else:
-                rel_stmt = select(DownloadLink).where(
-                    func.lower(DownloadLink.title) == g_lower_title,
-                    DownloadLink.status.in_(["alive", "dead"])
-                )
-                if g_year is not None:
-                    rel_stmt = rel_stmt.where(DownloadLink.year == g_year)
-                else:
-                    rel_stmt = rel_stmt.where(DownloadLink.year == None)
-                
-                if g_cat:
-                    rel_stmt = rel_stmt.where(DownloadLink.category == g_cat)
-                else:
-                    rel_stmt = rel_stmt.where(DownloadLink.category == None)
-            
-            # Sub-filtering logic: ALWAYS show all versions inside the expanded card
-            # as per user request to remove the toggle.
-            pass 
+            if not g_title:
+                continue
 
-            rel_stmt = rel_stmt.order_by(func.coalesce(DownloadLink.created_at, DownloadLink.last_checked).desc())
-            rel_result = await db.execute(rel_stmt)
-            releases = rel_result.scalars().all()
-
+            releases = await ReleaseService._fetch_group_links(db, g_imdb, g_lower_title, g_year, g_cat)
             resolutions_map, card_count = ReleaseService._format_group_releases(releases, novelty_threshold)
+
             if source:
                 group_latest = g_latest
-                src_sigs = {}
-                for l in releases:
-                    if l.source_name != source or l.status != "alive":
-                        continue
-                    sig = ReleaseService._release_sig(l.filename)
-                    is_n = False
-                    l_added = l.created_at or l.last_checked
-                    if novelty_threshold and l_added:
-                        lc = l_added.replace(tzinfo=timezone.utc) if l_added.tzinfo is None else l_added
-                        is_n = lc >= novelty_threshold
-                    src_sigs[sig] = src_sigs.get(sig, False) or is_n
-                item_extra = {
-                    "new_count": sum(1 for v in src_sigs.values() if v),
-                    "all_count": len(src_sigs),
-                }
+                all_cnt, new_cnt = ReleaseService._count_release_sigs(releases, novelty_threshold, source_filter=source)
+                item_extra = {"new_count": new_cnt, "all_count": all_cnt}
             else:
                 group_latest = (releases[0].created_at or releases[0].last_checked) if releases else None
                 item_extra = {}
+
             items.append({
                 "title": g_title, "official_title": g_official, "year": g_off_year or g_year,
                 "category": g_cat, "poster_path": g_poster, "plot_en": g_plot_en, "plot_fr": g_plot_fr,
@@ -316,11 +329,181 @@ class ReleaseService:
                 "resolutions": resolutions_map, "count": card_count,
                 **item_extra,
             })
-            
+
         return {
             "items": items, "total": total, "page": page, "limit": limit,
-            "pages": math.ceil(total / limit) if limit > 0 else 0
+            "pages": math.ceil(total / limit) if limit > 0 else 0,
         }
+
+    @staticmethod
+    async def _fetch_active_sources(db: AsyncSession) -> list[str]:
+        src_stmt = select(DownloadLink.source_name).distinct().where(
+            DownloadLink.status.in_(["alive", "dead"]),
+            DownloadLink.source_name != None,
+            DownloadLink.source_name != "",
+        )
+        sources = [row[0] for row in (await db.execute(src_stmt)).all() if row[0]]
+        if settings.SCRAPER_SOURCES:
+            active_sources = {
+                s.get("name") for s in settings.SCRAPER_SOURCES
+                if s.get("name") and s.get("enabled", s.get("enable", True))
+            }
+            active_sources.update({"Quick-Scan", "Demo-Source"})
+            sources = [s for s in sources if s in active_sources]
+        return sources
+
+    @staticmethod
+    async def _fetch_source_row_stats(db: AsyncSession, sources: list[str], novelty_threshold) -> dict:
+        if not sources:
+            return {}
+        from sqlalchemy import case
+
+        group_key = func.coalesce(DownloadLink.imdb_id, func.lower(DownloadLink.title))
+        cols = [
+            DownloadLink.source_name,
+            DownloadLink.category,
+            func.sum(case((DownloadLink.status == "alive", 1), else_=0)).label("alive_links"),
+            func.sum(case((DownloadLink.status == "dead", 1), else_=0)).label("dead_links"),
+            func.count(func.distinct(case((DownloadLink.status.in_(["alive", "dead"]), group_key)))).label("total_items"),
+        ]
+        if novelty_threshold:
+            cols.append(
+                func.count(func.distinct(case((
+                    and_(
+                        DownloadLink.status == "alive",
+                        func.coalesce(DownloadLink.created_at, DownloadLink.last_checked) >= novelty_threshold,
+                    ),
+                    group_key,
+                )))).label("new_items")
+            )
+
+        stats_stmt = (
+            select(*cols)
+            .where(DownloadLink.source_name.in_(sources))
+            .group_by(DownloadLink.source_name, DownloadLink.category)
+        )
+        row_stats = {}
+        for row_stat in (await db.execute(stats_stmt)).all():
+            s_name, s_cat, alive_cnt, dead_cnt, item_cnt = row_stat[:5]
+            new_cnt = row_stat[5] if novelty_threshold else 0
+            row_stats[(s_name, s_cat)] = {
+                "alive_links": int(alive_cnt or 0),
+                "dead_links": int(dead_cnt or 0),
+                "total_items": int(item_cnt or 0),
+                "new_items": int(new_cnt or 0),
+            }
+        return row_stats
+
+    @staticmethod
+    def _build_source_row(src: str, cat: str, items: list, row_stats: dict) -> dict:
+        from app.services.source_service import get_source_entry_url
+
+        st = row_stats.get((src, cat), {})
+        return {
+            "source": src,
+            "source_url": get_source_entry_url(src),
+            "category": cat,
+            "total": len(items),
+            "total_items": st.get("total_items", len(items)),
+            "new_items": st.get("new_items", 0),
+            "alive_links": st.get("alive_links", 0),
+            "dead_links": st.get("dead_links", 0),
+            "items": items,
+        }
+
+    @staticmethod
+    async def _fetch_fast_source_items(
+        db: AsyncSession, src: str, cat: str, limit_per_source: int,
+        resolution: str, network: str, recent: bool, threshold, novelty_threshold, local: bool,
+    ) -> list[dict]:
+        q_stmt = select(DownloadLink).where(
+            DownloadLink.status.in_(["alive", "dead"]),
+            DownloadLink.source_name == src,
+            DownloadLink.category == cat,
+        )
+        q_stmt = ReleaseService._apply_local_filter(q_stmt, local, include_metadata=False)
+        q_stmt = ReleaseService._apply_resolution_filter(q_stmt, resolution)
+        if network:
+            q_stmt = q_stmt.where(DownloadLink.network == network)
+
+        added_col = func.coalesce(DownloadLink.created_at, DownloadLink.last_checked)
+        if recent and threshold:
+            q_stmt = q_stmt.where(added_col >= threshold)
+
+        recent_links = (await db.execute(q_stmt.order_by(added_col.desc()).limit(400))).scalars().all()
+        if not recent_links:
+            return []
+
+        grouped_map = {}
+        ordered_keys = []
+        for r in recent_links:
+            if not r.title:
+                continue
+            key = (r.imdb_id if r.imdb_id else r.title.lower(), r.imdb_id if r.imdb_id else r.year, r.category)
+            if key not in grouped_map:
+                if len(ordered_keys) >= limit_per_source:
+                    continue
+                ordered_keys.append(key)
+                grouped_map[key] = {"rep": r, "links": []}
+            grouped_map[key]["links"].append(r)
+
+        if not ordered_keys:
+            return []
+
+        all_imdb_ids = [grouped_map[k]["rep"].imdb_id for k in ordered_keys if grouped_map[k]["rep"].imdb_id]
+        imdb_ids = [cid for cid in all_imdb_ids if not cid.startswith("local")]
+
+        meta_by_imdb = {}
+        if all_imdb_ids:
+            meta_res = await db.execute(select(MediaMetadata).where(MediaMetadata.imdb_id.in_(all_imdb_ids)))
+            meta_by_imdb = {m.imdb_id: m for m in meta_res.scalars().all()}
+
+        counts_by_imdb = {}
+        if imdb_ids:
+            cnt_stmt = select(
+                DownloadLink.imdb_id, DownloadLink.filename, DownloadLink.created_at, DownloadLink.last_checked
+            ).where(
+                DownloadLink.imdb_id.in_(imdb_ids),
+                DownloadLink.source_name == src,
+                DownloadLink.status == "alive",
+            )
+            rels_by_imdb = {}
+            for cid, fname, c_at, l_chk in (await db.execute(cnt_stmt)).all():
+                sigs = rels_by_imdb.setdefault(cid, {})
+                sig = ReleaseService._release_sig(fname)
+                is_new = ReleaseService._is_recent_timestamp(c_at or l_chk, novelty_threshold)
+                sigs[sig] = sigs.get(sig, False) or is_new
+            counts_by_imdb = {cid: (len(sigs), sum(1 for v in sigs.values() if v)) for cid, sigs in rels_by_imdb.items()}
+
+        items = []
+        for k in ordered_keys:
+            rep = grouped_map[k]["rep"]
+            local_links = grouped_map[k]["links"]
+            m = meta_by_imdb.get(rep.imdb_id)
+            if rep.imdb_id in counts_by_imdb:
+                all_cnt, new_cnt = counts_by_imdb[rep.imdb_id]
+            else:
+                all_cnt, new_cnt = ReleaseService._count_release_sigs(local_links, novelty_threshold)
+
+            group_latest = (local_links[0].created_at or local_links[0].last_checked) if local_links else (rep.created_at or rep.last_checked)
+            items.append({
+                "title": rep.title,
+                "official_title": m.official_title if m else None,
+                "year": (m.year if m and m.year else rep.year),
+                "category": rep.category,
+                "poster_path": m.poster_path if m else None,
+                "plot_en": m.plot_en if m else None,
+                "plot_fr": m.plot_fr if m else None,
+                "title_fr": m.title_fr if m else None,
+                "rating": m.rating if m else None,
+                "imdb_id": rep.imdb_id,
+                "last_updated": group_latest.isoformat() if hasattr(group_latest, "isoformat") else group_latest,
+                "resolutions": None,
+                "new_count": new_cnt,
+                "all_count": all_cnt,
+                "count": all_cnt,
+            })
+        return items
 
     @staticmethod
     async def get_releases_by_source(
@@ -336,253 +519,40 @@ class ReleaseService:
     ):
         """Returns grouped releases organized by source for horizontal carousel rows."""
         cache_key = (limit_per_source, category, resolution, year, network, recent, hours, local)
-        now = time.monotonic()
         cached = _BY_SOURCE_CACHE.get(cache_key)
-        if cached and (now - cached[0]) < _BY_SOURCE_TTL:
+        if cached and (time.monotonic() - cached[0]) < _BY_SOURCE_TTL:
             return cached[1]
 
         threshold = await ReleaseService.get_threshold(db, recent, hours)
         novelty_threshold = threshold or await ReleaseService.get_threshold(db, True, hours)
 
-        src_stmt = select(DownloadLink.source_name).distinct().where(
-            DownloadLink.status.in_(["alive", "dead"]),
-            DownloadLink.source_name != None,
-            DownloadLink.source_name != ""
-        )
-        src_result = await db.execute(src_stmt)
-        sources = [row[0] for row in src_result.all() if row[0]]
-        if settings.SCRAPER_SOURCES:
-            active_sources = {
-                s.get("name") for s in settings.SCRAPER_SOURCES
-                if s.get("name") and s.get("enabled", s.get("enable", True))
-            }
-            active_sources.update({"Quick-Scan", "Demo-Source"})
-            sources = [s for s in sources if s in active_sources]
+        sources = await ReleaseService._fetch_active_sources(db)
         cats = [category] if category else ["movie", "series"]
         source_cats = [(src, cat) for src in sources for cat in cats]
+        row_stats = await ReleaseService._fetch_source_row_stats(db, sources, novelty_threshold)
 
         rows = []
         total_items = 0
-
-        from app.services.source_service import get_source_entry_url
-        from sqlalchemy import case
-
-        row_stats = {}
-        if sources:
-            cols = [
-                DownloadLink.source_name,
-                DownloadLink.category,
-                func.sum(case((DownloadLink.status == "alive", 1), else_=0)).label("alive_links"),
-                func.sum(case((DownloadLink.status == "dead", 1), else_=0)).label("dead_links"),
-                func.count(func.distinct(case((DownloadLink.status.in_(["alive", "dead"]), func.coalesce(DownloadLink.imdb_id, func.lower(DownloadLink.title)))))).label("total_items"),
-            ]
-            if novelty_threshold:
-                cols.append(
-                    func.count(func.distinct(case((
-                        and_(
-                            DownloadLink.status == "alive",
-                            func.coalesce(DownloadLink.created_at, DownloadLink.last_checked) >= novelty_threshold,
-                        ),
-                        func.coalesce(DownloadLink.imdb_id, func.lower(DownloadLink.title)),
-                    )))).label("new_items")
-                )
-            stats_stmt = (
-                select(*cols)
-                .where(DownloadLink.source_name.in_(sources))
-                .group_by(DownloadLink.source_name, DownloadLink.category)
-            )
-            stats_res = await db.execute(stats_stmt)
-            for row_stat in stats_res.all():
-                s_name, s_cat, alive_cnt, dead_cnt, item_cnt = row_stat[:5]
-                new_cnt = row_stat[5] if novelty_threshold else 0
-                row_stats[(s_name, s_cat)] = {
-                    "alive_links": int(alive_cnt or 0),
-                    "dead_links": int(dead_cnt or 0),
-                    "total_items": int(item_cnt or 0),
-                    "new_items": int(new_cnt or 0),
-                }
-
-        if year is not None:
-            for src, cat in source_cats:
+        for src, cat in source_cats:
+            if year is not None:
                 res = await ReleaseService.get_grouped_releases(
                     db=db, page=1, limit=limit_per_source, category=cat, source=src,
                     resolution=resolution, year=year, network=network, recent=recent,
-                    hours=hours, local=local, include_total=False
+                    hours=hours, local=local, include_total=False,
                 )
-                if res["items"]:
-                    row_total = len(res["items"])
-                    st = row_stats.get((src, cat), {})
-                    rows.append({
-                        "source": src,
-                        "source_url": get_source_entry_url(src),
-                        "category": cat,
-                        "total": row_total,
-                        "total_items": st.get("total_items", row_total),
-                        "new_items": st.get("new_items", 0),
-                        "alive_links": st.get("alive_links", 0),
-                        "dead_links": st.get("dead_links", 0),
-                        "items": res["items"],
-                    })
-                    total_items += row_total
-        else:
-            for src, cat in source_cats:
-                # Fast index-ordered scan on newest rows per (source, category)
-                q_stmt = select(DownloadLink).where(
-                    DownloadLink.status.in_(["alive", "dead"]),
-                    DownloadLink.source_name == src,
-                    DownloadLink.category == cat
+                items = res["items"]
+            else:
+                items = await ReleaseService._fetch_fast_source_items(
+                    db, src, cat, limit_per_source, resolution, network, recent, threshold, novelty_threshold, local
                 )
-                if local is True:
-                    q_stmt = q_stmt.where(or_(
-                        DownloadLink.imdb_id == None,
-                        DownloadLink.imdb_id == "N/A",
-                        DownloadLink.imdb_id.like("local%")
-                    ))
-                elif local is False:
-                    q_stmt = q_stmt.where(and_(
-                        DownloadLink.imdb_id != None,
-                        DownloadLink.imdb_id != "N/A",
-                        ~DownloadLink.imdb_id.like("local%")
-                    ))
-                if resolution:
-                    if resolution == "2160p":
-                        q_stmt = q_stmt.where(
-                            DownloadLink.resolution.ilike("2160p") |
-                            DownloadLink.resolution.ilike("4K") |
-                            DownloadLink.resolution.ilike("4Klight") |
-                            DownloadLink.resolution.ilike("4KLIGHT")
-                        )
-                    else:
-                        q_stmt = q_stmt.where(DownloadLink.resolution == resolution)
-                if network:
-                    q_stmt = q_stmt.where(DownloadLink.network == network)
-                added_col = func.coalesce(DownloadLink.created_at, DownloadLink.last_checked)
-                if recent and threshold:
-                    q_stmt = q_stmt.where(added_col >= threshold)
 
-                q_stmt = q_stmt.order_by(added_col.desc()).limit(400)
-                link_res = await db.execute(q_stmt)
-                recent_links = link_res.scalars().all()
-                if not recent_links:
-                    continue
-
-                grouped_map = {}
-                ordered_keys = []
-                for r in recent_links:
-                    if not r.title:
-                        continue
-                    key = (
-                        r.imdb_id if r.imdb_id else r.title.lower(),
-                        r.imdb_id if r.imdb_id else r.year,
-                        r.category
-                    )
-                    if key not in grouped_map:
-                        if len(ordered_keys) >= limit_per_source:
-                            continue
-                        ordered_keys.append(key)
-                        grouped_map[key] = {"rep": r, "links": []}
-                    grouped_map[key]["links"].append(r)
-
-                if not ordered_keys:
-                    continue
-
-                all_imdb_ids = [
-                    grouped_map[k]["rep"].imdb_id
-                    for k in ordered_keys
-                    if grouped_map[k]["rep"].imdb_id
-                ]
-                imdb_ids = [cid for cid in all_imdb_ids if not cid.startswith("local")]
-                meta_by_imdb = {}
-                counts_by_imdb = {}
-                if all_imdb_ids:
-                    meta_res = await db.execute(select(MediaMetadata).where(MediaMetadata.imdb_id.in_(all_imdb_ids)))
-                    for m in meta_res.scalars().all():
-                        meta_by_imdb[m.imdb_id] = m
-
-                if imdb_ids:
-
-                    cnt_stmt = select(
-                        DownloadLink.imdb_id,
-                        DownloadLink.filename,
-                        DownloadLink.created_at,
-                        DownloadLink.last_checked,
-                    ).where(
-                        DownloadLink.imdb_id.in_(imdb_ids),
-                        DownloadLink.source_name == src,
-                        DownloadLink.status == "alive"
-                    )
-                    rels_by_imdb = {}
-                    for cid, fname, c_at, l_chk in (await db.execute(cnt_stmt)).all():
-                        sig = ReleaseService._release_sig(fname)
-                        sigs = rels_by_imdb.setdefault(cid, {})
-                        is_n = False
-                        added_dt = c_at or l_chk
-                        if novelty_threshold and added_dt:
-                            lc = added_dt.replace(tzinfo=timezone.utc) if added_dt.tzinfo is None else added_dt
-                            is_n = lc >= novelty_threshold
-                        sigs[sig] = sigs.get(sig, False) or is_n
-                    for cid, sigs in rels_by_imdb.items():
-                        counts_by_imdb[cid] = (len(sigs), sum(1 for v in sigs.values() if v))
-
-                items = []
-                for k in ordered_keys:
-                    rep = grouped_map[k]["rep"]
-                    local_links = grouped_map[k]["links"]
-                    m = meta_by_imdb.get(rep.imdb_id)
-                    if rep.imdb_id in counts_by_imdb:
-                        all_cnt, new_cnt = counts_by_imdb[rep.imdb_id]
-                    else:
-                        local_sigs = {}
-                        for l in local_links:
-                            if l.status != "alive":
-                                continue
-                            sig = ReleaseService._release_sig(l.filename)
-                            is_n = False
-                            l_added = l.created_at or l.last_checked
-                            if novelty_threshold and l_added:
-                                lc = l_added.replace(tzinfo=timezone.utc) if l_added.tzinfo is None else l_added
-                                is_n = lc >= novelty_threshold
-                            local_sigs[sig] = local_sigs.get(sig, False) or is_n
-                        all_cnt = len(local_sigs)
-                        new_cnt = sum(1 for v in local_sigs.values() if v)
-
-                    group_latest = (local_links[0].created_at or local_links[0].last_checked) if local_links else (rep.created_at or rep.last_checked)
-                    items.append({
-                        "title": rep.title,
-                        "official_title": m.official_title if m else None,
-                        "year": (m.year if m and m.year else rep.year),
-                        "category": rep.category,
-                        "poster_path": m.poster_path if m else None,
-                        "plot_en": m.plot_en if m else None,
-                        "plot_fr": m.plot_fr if m else None,
-                        "title_fr": m.title_fr if m else None,
-                        "rating": m.rating if m else None,
-                        "imdb_id": rep.imdb_id,
-                        "last_updated": group_latest.isoformat() if hasattr(group_latest, "isoformat") else group_latest,
-                        "resolutions": None,
-                        "new_count": new_cnt,
-                        "all_count": all_cnt,
-                        "count": all_cnt
-                    })
-
-                if items:
-                    st = row_stats.get((src, cat), {})
-                    rows.append({
-                        "source": src,
-                        "source_url": get_source_entry_url(src),
-                        "category": cat,
-                        "total": len(items),
-                        "total_items": st.get("total_items", len(items)),
-                        "new_items": st.get("new_items", 0),
-                        "alive_links": st.get("alive_links", 0),
-                        "dead_links": st.get("dead_links", 0),
-                        "items": items,
-                    })
-                    total_items += len(items)
+            if items:
+                rows.append(ReleaseService._build_source_row(src, cat, items, row_stats))
+                total_items += len(items)
 
         rows.sort(
             key=lambda r: (r["items"][0].get("last_updated") or "") if r.get("items") else "",
-            reverse=True
+            reverse=True,
         )
         payload = {"rows": rows, "total": total_items}
         if len(_BY_SOURCE_CACHE) > 32:
