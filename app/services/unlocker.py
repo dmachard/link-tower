@@ -53,8 +53,8 @@ class LinkUnlocker:
                             logger.info(f"[UNLOCKER] Bypass selector '{selector}' detected and enabled. "
                                 f"Turnstile bypassed automatically.")
                             return True
-                    except Exception:
-                        pass
+                    except Exception as probe_err:
+                        logger.debug(f"[UNLOCKER] Selector probe '{selector}' ignored: {probe_err}")
 
             screenshot_bytes = await page.screenshot()
             last_screenshot_bytes = screenshot_bytes
@@ -122,8 +122,8 @@ class LinkUnlocker:
                         try:
                             logger.info(f"[UNLOCKER] Blocked popup window at Chromium level.")
                             await popup.close()
-                        except Exception:
-                            pass
+                        except Exception as popup_err:
+                            logger.debug(f"[UNLOCKER] Popup already closed or detached: {popup_err}")
                     page.on("popup", handle_popup)
 
                     # IMPORTANT: Force navigation to the target URL
@@ -199,13 +199,13 @@ class LinkUnlocker:
                                                 already_unlocked = True
                                                 found_bypass = True
                                                 break
-                                        except Exception:
-                                            pass
+                                        except Exception as sel_err:
+                                            logger.debug(f"[UNLOCKER] Visibility check on '{selector}' failed: {sel_err}")
                                     if found_bypass:
                                         break
                                     await asyncio.sleep(0.5)
-                            except Exception:
-                                pass
+                            except Exception as wait_err:
+                                logger.debug(f"[UNLOCKER] Pre-check loop interrupted: {wait_err}")
                         
                         if already_unlocked:
                             logger.info("[UNLOCKER] Final links already visible. Skipping Turnstile check.")
@@ -340,8 +340,8 @@ class LinkUnlocker:
                     try:
                         if 'page' in locals() and page:
                             await page.close()
-                    except Exception:
-                        pass
+                    except Exception as close_err:
+                        logger.debug(f"[UNLOCKER] Error closing page after failure: {close_err}")
                     if attempt < max_attempts:
                         await asyncio.sleep(3)
                         

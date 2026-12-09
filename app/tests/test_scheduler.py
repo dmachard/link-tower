@@ -608,5 +608,44 @@ async def test_worker_entrypoint_runs_init_and_scheduler(tmp_path, monkeypatch):
     mock_loop.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_cors_blocks_untrusted_origins_and_allows_trusted(monkeypatch):
+    import httpx
+    import app.main as main_mod
+
+    monkeypatch.setattr(main_mod.settings, "CORS_ORIGINS", ["https://trusted.example"])
+    transport = httpx.ASGITransport(app=main_mod.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8001") as client:
+        # 1. Untrusted external origin preflight + PNA -> rejected 403, no CORS/PNA headers
+        evil_opt = await client.options(
+            "/api/config",
+            headers={
+                "Origin": "https://evil.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert evil_opt.status_code == 403
+        assert "access-control-allow-origin" not in evil_opt.headers
+        assert "access-control-allow-private-network" not in evil_opt.headers
+
+        # 2. Same-origin request -> allowed
+        same_res = await client.get("/api/config", headers={"Origin": "http://localhost:8001"})
+        assert same_res.headers.get("access-control-allow-origin") == "http://localhost:8001"
+
+        # 3. Explicitly whitelisted origin + PNA request -> allowed
+        trusted_opt = await client.options(
+            "/api/config",
+            headers={
+                "Origin": "https://trusted.example",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert trusted_opt.status_code == 204
+        assert trusted_opt.headers.get("access-control-allow-origin") == "https://trusted.example"
+        assert trusted_opt.headers.get("access-control-allow-private-network") == "true"
+
+
 
 

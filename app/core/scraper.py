@@ -69,15 +69,20 @@ class Scraper:
                 rendered = self._render_string(url_template, ctx)
                 urls = []
                 if isinstance(rendered, str) and rendered.startswith("[") and rendered.endswith("]"):
-                    try: urls = json.loads(rendered.replace("'", '"'))
-                    except Exception: urls = [rendered]
-                elif isinstance(rendered, list): urls = rendered
-                else: urls = [rendered]
-                
+                    try:
+                        urls = json.loads(rendered.replace("'", '"'))
+                    except json.JSONDecodeError:
+                        urls = [rendered]
+                elif isinstance(rendered, list):
+                    urls = rendered
+                else:
+                    urls = [rendered]
+
                 for u in urls:
                     if u and u.startswith("http"):
                         to_process.append({"url": u, "ctx": ctx})
-            except Exception: pass
+            except Exception as err:
+                logger.warning(f"[{self.name}] [{step_name}] Failed to render URL template '{url_template}': {err}")
 
         if not to_process:
             return
@@ -217,8 +222,8 @@ class Scraper:
                     kwargs["html_path"] = html_path
                 try:
                     await self._record_scraped(url, status=f"failed: {err_msg[:100]}", **kwargs)
-                except RuntimeError:
-                    pass
+                except RuntimeError as db_err:
+                    logger.debug(f"[{self.name}] Skipped recording scrape failure for {url}: {db_err}")
 
     # --- HELPERS ---
 
@@ -301,19 +306,26 @@ class Scraper:
                         k, v = [x.strip().strip("'\"") for x in f_rend.split("==", 1)]
                         results = [r for r in results if str(r.get(k)) == str(v)]
                     else:
-                        try: results = [m.value for m in jsonpath_parse(f_rend).find(results)]
-                        except Exception: pass
+                        try:
+                            results = [m.value for m in jsonpath_parse(f_rend).find(results)]
+                        except Exception as jp_err:
+                            logger.warning(f"[{self.name}] Invalid JSONPath filter '{f_rend}': {jp_err}")
                 r_path = step.get("result_path")
                 if r_path and results:
-                    try: results = [m.value for m in jsonpath_parse(r_path).find(results)]
-                    except Exception: pass
-            except Exception: pass
+                    try:
+                        results = [m.value for m in jsonpath_parse(r_path).find(results)]
+                    except Exception as jp_err:
+                        logger.warning(f"[{self.name}] Invalid JSONPath result_path '{r_path}': {jp_err}")
+            except Exception as json_err:
+                logger.warning(f"[{self.name}] JSON extraction failed for path '{path}': {json_err}")
 
         if not results and step.get("js_code") and step.get("use_browser"):
             try:
                 results = json.loads(content)
-                if not isinstance(results, list): results = [results]
-            except Exception: pass
+                if not isinstance(results, list):
+                    results = [results]
+            except (json.JSONDecodeError, TypeError) as js_err:
+                logger.debug(f"[{self.name}] Browser js_code output is not JSON: {js_err}")
 
         if results: 
             url_info = f" from {url}" if url else ""
@@ -340,8 +352,10 @@ class Scraper:
             if "year" not in item_data:
                 pub_parsed = item_data.get("published_parsed")
                 if pub_parsed:
-                    try: item_data["year"] = str(pub_parsed.tm_year)
-                    except Exception: pass
+                    try:
+                        item_data["year"] = str(pub_parsed.tm_year)
+                    except (AttributeError, TypeError) as yr_err:
+                        logger.debug(f"[{self.name}] Could not read tm_year from published_parsed: {yr_err}")
                 elif item_data.get("published"):
                     m = re.match(r'^(\d{4})', str(item_data["published"]))
                     if m: item_data["year"] = m.group(1)
@@ -463,8 +477,8 @@ class Scraper:
                         kwargs["html_path"] = html_path
                     try:
                         await self._record_scraped(db_url, status=f"failed: {err_msg[:100]}", **kwargs)
-                    except Exception:
-                        pass
+                    except Exception as db_err:
+                        logger.warning(f"[{self.name}] Failed to record unlock error for {db_url}: {db_err}")
             else: final.append(h)
 
         # 3. Success or Follow
@@ -560,8 +574,10 @@ class Scraper:
                         res = await page.evaluate(self._render_string(step["js_code"], context), context)
                         return json.dumps(res)
                     if step.get("type") in ["rss", "json"] and resp:
-                        try: return await resp.text()
-                        except Exception: pass
+                        try:
+                            return await resp.text()
+                        except Exception as resp_err:
+                            logger.debug(f"[{self.name}] Falling back to page.content() after resp.text() error: {resp_err}")
                     return await page.content()
                 except Exception as e:
                     if attempt < max_retries - 1:
@@ -579,10 +595,14 @@ class Scraper:
                             logger.error(f"[{self.name}] Failed to save error dump: {dump_err}")
                         raise e
                 finally:
-                    try: await page.close()
-                    except Exception: pass
-                    try: await browser.close()
-                    except Exception: pass
+                    try:
+                        await page.close()
+                    except Exception as close_err:
+                        logger.debug(f"[{self.name}] Error closing browser page: {close_err}")
+                    try:
+                        await browser.close()
+                    except Exception as close_err:
+                        logger.debug(f"[{self.name}] Error closing browser connection: {close_err}")
 
     def _extract_rss(self, content: str) -> List[Dict[str, Any]]:
         feed = feedparser.parse(content)

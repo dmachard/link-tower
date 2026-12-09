@@ -1,15 +1,17 @@
+import asyncio
+from contextlib import asynccontextmanager
+import logging
+import os
 from pathlib import Path
 from fastapi import FastAPI, Request
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 
-from app.db.database import init_db
-from app.core.scheduler import start_scheduler
+from app.api import browser, config, downloads, releases, rss, scan, stats, tmdb
 from app.core.config import settings
-from app.api import (
-    config, downloads, releases, scan, stats, tmdb, rss, browser
-)
-import logging
+from app.core.scheduler import start_scheduler
+from app.db.database import init_db
+from app.services import downloader
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(
@@ -17,52 +19,75 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
 )
 
-app = FastAPI(title=settings.APP_NAME)
+os.makedirs(settings.POSTER_DIR, exist_ok=True)
+os.makedirs("data/error_dumps", exist_ok=True)
 
-@app.middleware("http")
-async def add_pna_and_cors_headers(request: Request, call_next):
-    if request.method == "OPTIONS":
-        response = Response(status_code=204)
-    else:
-        response = await call_next(request)
 
-    origin = request.headers.get("origin")
-    host = request.headers.get("host")
-    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
-    allow_origin = origin or (f"{proto}://{host}" if host else "*")
-
-    response.headers["Access-Control-Allow-Private-Network"] = "true"
-    response.headers["Access-Control-Allow-Origin"] = allow_origin
-    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS, PATCH"
-
-    req_headers = request.headers.get("access-control-request-headers")
-    if req_headers:
-        response.headers["Access-Control-Allow-Headers"] = req_headers
-    else:
-        response.headers["Access-Control-Allow-Headers"] = "*"
-
-    if allow_origin != "*":
-        response.headers["Access-Control-Allow-Credentials"] = "true"
-    response.headers["Access-Control-Max-Age"] = "86400"
-    return response
-
-@app.on_event("startup")
-async def startup():
+async def startup() -> None:
     await init_db()
-    
-    # Resume active downloads from database in the background
-    import asyncio
-    from app.services.downloader import downloader_service
-    asyncio.create_task(downloader_service.resume_active_downloads())
-    
+    asyncio.create_task(downloader.downloader_service.resume_active_downloads())
     if settings.APP_ROLE != "web":
         start_scheduler()
     else:
         logger.info("[MAIN] APP_ROLE=web: scheduler disabled (handled by worker container).")
 
-import os
-os.makedirs(settings.POSTER_DIR, exist_ok=True)
-os.makedirs("data/error_dumps", exist_ok=True)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await startup()
+    yield
+
+
+app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
+
+
+def _resolve_allowed_origin(request: Request) -> str | None:
+    origin = request.headers.get("origin")
+    if not origin:
+        return None
+    normalized = origin.rstrip("/")
+    host = request.headers.get("host")
+    proto = request.headers.get("x-forwarded-proto", request.url.scheme)
+    same_origin = f"{proto}://{host}".rstrip("/") if host else None
+
+    allowed = settings.CORS_ORIGINS or []
+    if "*" in allowed:
+        return "*"
+    if (same_origin and normalized == same_origin) or normalized in allowed:
+        return origin
+    return None
+
+
+@app.middleware("http")
+async def add_pna_and_cors_headers(request: Request, call_next):
+    origin = request.headers.get("origin")
+    allow_origin = _resolve_allowed_origin(request)
+
+    if request.method == "OPTIONS" and origin:
+        if not allow_origin:
+            return Response(status_code=403)
+        response = Response(status_code=204)
+    else:
+        response = await call_next(request)
+
+    if not allow_origin:
+        return response
+
+    response.headers["Access-Control-Allow-Origin"] = allow_origin
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS, PATCH"
+    response.headers["Access-Control-Allow-Headers"] = (
+        request.headers.get("access-control-request-headers") or "Content-Type, Authorization"
+    )
+    response.headers["Access-Control-Max-Age"] = "86400"
+    response.headers["Vary"] = "Origin"
+
+    if allow_origin != "*":
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        if request.headers.get("access-control-request-private-network") == "true":
+            response.headers["Access-Control-Allow-Private-Network"] = "true"
+
+    return response
+
 
 @app.get("/")
 async def read_root():
@@ -76,12 +101,14 @@ async def read_root():
     return Response(
         content=content,
         media_type="text/html",
-        headers={"Cache-Control": "no-cache, must-revalidate"}
+        headers={"Cache-Control": "no-cache, must-revalidate"},
     )
+
 
 @app.get("/manifest.json")
 async def manifest():
     return FileResponse("app/static/manifest.json", media_type="application/manifest+json")
+
 
 @app.get("/sw.js")
 @app.get("/static/sw.js")
@@ -96,9 +123,10 @@ async def service_worker():
         media_type="application/javascript",
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",
-            "Service-Worker-Allowed": "/"
-        }
+            "Service-Worker-Allowed": "/",
+        },
     )
+
 
 class CachedStaticFiles(StaticFiles):
     """StaticFiles with long-lived Cache-Control for immutable poster assets."""
@@ -108,13 +136,11 @@ class CachedStaticFiles(StaticFiles):
             resp.headers.setdefault("Cache-Control", "public, max-age=2592000")
         return resp
 
+
 app.mount("/posters", CachedStaticFiles(directory=settings.POSTER_DIR), name="posters")
 app.mount("/static/error_dumps", StaticFiles(directory="data/error_dumps"), name="error_dumps")
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
 
-
-
-# Include API routes
 app.include_router(config.router, prefix="/api", tags=["config"])
 app.include_router(downloads.router, prefix="/api", tags=["downloads"])
 app.include_router(releases.router, prefix="/api", tags=["releases"])

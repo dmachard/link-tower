@@ -38,12 +38,23 @@ def _detect_version() -> str:
         pass
     return "v0.147.0"
 
+def _parse_cors_origins() -> List[str]:
+    env_val = os.getenv("CORS_ORIGINS")
+    if env_val is not None:
+        return [o.strip().rstrip("/") for o in env_val.split(",") if o.strip()]
+    raw = _yaml_config.get("cors_origins") or []
+    if isinstance(raw, str):
+        return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    return [str(o).strip().rstrip("/") for o in raw if str(o).strip()]
+
+
 class Settings(BaseSettings):
     # App General Settings
     APP_NAME: str = _yaml_config.get("app_name", "DDL Tower")
     APP_VERSION: str = os.getenv("APP_VERSION", _detect_version())
     APP_ROLE: str = os.getenv("APP_ROLE", "all").lower()
     WEB_API_URL: str = os.getenv("WEB_API_URL", "").rstrip("/")
+    CORS_ORIGINS: List[str] = _parse_cors_origins()
     DEBUG: bool = _yaml_config.get("debug", True)
     DEFAULT_LANGUAGE: str = _yaml_config.get("default_language", "fr")
     
