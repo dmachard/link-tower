@@ -5,6 +5,9 @@ import re
 from pathlib import Path
 from typing import List, Optional
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class ExtractionService:
     def __init__(self, download_dir: str = settings.DOWNLOAD_DIR):
@@ -92,7 +95,7 @@ class ExtractionService:
             # 1. Check if any parts are missing on disk
             missing_parts = self.check_missing_parts(file_path)
             if missing_parts:
-                print(f"[EXTRACTION] Skipping {name} because some parts are missing: {missing_parts}")
+                logger.info(f"[EXTRACTION] Skipping {name} because some parts are missing: {missing_parts}")
                 return False
 
             # 2. Check if all files in this group are finished in active_downloads
@@ -105,7 +108,7 @@ class ExtractionService:
                         # Check if all files in this group are finished
                         for fn, info in group_info.get("files", {}).items():
                             if info.get("status") != "done" and info.get("progress", 0) < 100:
-                                print(f"[EXTRACTION] Skipping {name} for now because {fn} is not done (status: {info.get('status')}, {info.get('progress', 0)}%).")
+                                logger.info(f"[EXTRACTION] Skipping {name} for now because {fn} is not done (status: {info.get('status')}, {info.get('progress', 0)}%).")
                                 return False
         
         return True
@@ -129,13 +132,13 @@ class ExtractionService:
                 try:
                     if os.path.exists(part):
                         os.remove(part)
-                        print(f"[EXTRACTION] Deleted archive part: {Path(part).name}")
+                        logger.info(f"[EXTRACTION] Deleted archive part: {Path(part).name}")
                 except Exception as e:
-                    print(f"[EXTRACTION] Could not delete {part}: {e}")
+                    logger.info(f"[EXTRACTION] Could not delete {part}: {e}")
         
         # 2. Cleanup: Delete everything that is NOT a video file
         video_files = []
-        print(f"[EXTRACTION] Cleaning up non-video files in {dest_dir}...")
+        logger.info(f"[EXTRACTION] Cleaning up non-video files in {dest_dir}...")
         for root, dirs, files in os.walk(dest_dir, topdown=False):
             for file in files:
                 file_p = Path(root) / file
@@ -144,9 +147,9 @@ class ExtractionService:
                 else:
                     try:
                         file_p.unlink()
-                        print(f"[EXTRACTION] Deleted non-video: {file}")
+                        logger.info(f"[EXTRACTION] Deleted non-video: {file}")
                     except Exception as e:
-                        print(f"[EXTRACTION] Could not delete {file_p}: {e}")
+                        logger.info(f"[EXTRACTION] Could not delete {file_p}: {e}")
             
             # Remove empty subdirectories
             for d in dirs:
@@ -154,7 +157,7 @@ class ExtractionService:
                 try:
                     if dir_path.exists() and not any(dir_path.iterdir()):
                         dir_path.rmdir()
-                except:
+                except OSError:
                     pass
         
         # 3. Promote video file to root and remove empty folder
@@ -165,25 +168,25 @@ class ExtractionService:
                 try:
                     if not new_path.exists():
                         shutil.move(str(video_p), str(new_path))
-                        print(f"[EXTRACTION] Promoted {video_p.name} to {parent_dir}")
+                        logger.info(f"[EXTRACTION] Promoted {video_p.name} to {parent_dir}")
                         promoted_files.append(video_p.name)
                         
                         # Library Organization (Movies & Series)
                         if category in ["movie", "series"]:
                             library_service.organize_file(str(new_path), category, title=title, year=year, season=season, episode=episode)
                     else:
-                        print(f"[EXTRACTION] {video_p.name} already exists in destination, skipping move.")
+                        logger.info(f"[EXTRACTION] {video_p.name} already exists in destination, skipping move.")
                         promoted_files.append(video_p.name)
                 except Exception as e:
-                    print(f"[EXTRACTION] Could not move {video_p.name}: {e}")
+                    logger.info(f"[EXTRACTION] Could not move {video_p.name}: {e}")
             
             # Finally remove the folder if empty or if we decided so
             try:
                 if dest_dir.exists():
                     shutil.rmtree(dest_dir)
-                    print(f"[EXTRACTION] Removed temporary folder {dest_dir}")
+                    logger.info(f"[EXTRACTION] Removed temporary folder {dest_dir}")
             except Exception as e:
-                print(f"[EXTRACTION] Could not remove folder {dest_dir}: {e}")
+                logger.info(f"[EXTRACTION] Could not remove folder {dest_dir}: {e}")
 
         return promoted_files
 
@@ -200,7 +203,7 @@ class ExtractionService:
         dest_dir = path.parent / folder_name
         dest_dir.mkdir(parents=True, exist_ok=True)
 
-        print(f"[EXTRACTION] Starting ZIP extraction from {path.name} to {dest_dir}...")
+        logger.info(f"[EXTRACTION] Starting ZIP extraction from {path.name} to {dest_dir}...")
 
         def _unzip():
             with zipfile.ZipFile(path, 'r') as zip_ref:
@@ -208,7 +211,7 @@ class ExtractionService:
 
         try:
             await asyncio.to_thread(_unzip)
-            print(f"[EXTRACTION] Successfully extracted ZIP {path.name}")
+            logger.info(f"[EXTRACTION] Successfully extracted ZIP {path.name}")
             promoted_files = await asyncio.to_thread(
                 self._cleanup_and_promote,
                 dest_dir=dest_dir,
@@ -222,7 +225,7 @@ class ExtractionService:
             )
             return True, promoted_files
         except Exception as e:
-            print(f"[EXTRACTION] Exception during ZIP extraction of {path.name}: {str(e)}")
+            logger.info(f"[EXTRACTION] Exception during ZIP extraction of {path.name}: {str(e)}")
             return False, []
 
     async def extract_rar(self, file_path: str, active_downloads: dict = None, category: str = None, title: str = None, year: int = None, season: str = None, episode: str = None) -> tuple:
@@ -245,7 +248,7 @@ class ExtractionService:
         dest_dir = path.parent / folder_name
         dest_dir.mkdir(parents=True, exist_ok=True)
 
-        print(f"[EXTRACTION] Starting extraction from {first_part_path.name} to {dest_dir}...")
+        logger.info(f"[EXTRACTION] Starting extraction from {first_part_path.name} to {dest_dir}...")
         
         try:
             import asyncio
@@ -257,7 +260,7 @@ class ExtractionService:
             stdout, stderr = await proc.communicate()
             
             if proc.returncode == 0:
-                print(f"[EXTRACTION] Successfully extracted {path.name}")
+                logger.info(f"[EXTRACTION] Successfully extracted {path.name}")
                 parts = self.get_rar_parts(file_path)
                 promoted_files = await asyncio.to_thread(
                     self._cleanup_and_promote,
@@ -273,11 +276,11 @@ class ExtractionService:
                 return True, promoted_files
             else:
                 stderr_dec = stderr.decode('utf-8', errors='replace')
-                print(f"[EXTRACTION] Failed to extract {path.name}: {stderr_dec}")
+                logger.error(f"[EXTRACTION] Failed to extract {path.name}: {stderr_dec}")
                 return False, []
                 
         except Exception as e:
-            print(f"[EXTRACTION] Exception during extraction of {path.name}: {str(e)}")
+            logger.info(f"[EXTRACTION] Exception during extraction of {path.name}: {str(e)}")
             return False, []
 
     async def extract_archive(self, file_path: str, active_downloads: dict = None, category: str = None, title: str = None, year: int = None, season: str = None, episode: str = None) -> tuple:

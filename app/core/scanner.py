@@ -11,6 +11,9 @@ from app.db.database import AsyncSessionLocal
 from app.db.models import ScrapedURL, DownloadLink
 from app.core.link import LinkManager
 from app.services.enrichment_service import enrichment_service
+import logging
+
+logger = logging.getLogger(__name__)
 
 class DirectScanner:
     def __init__(self):
@@ -38,7 +41,7 @@ class DirectScanner:
                 if not url.strip():
                     continue
                 
-                print(f"[DIRECT-SCAN] Processing URL: {url}")
+                logger.info(f"[DIRECT-SCAN] Processing URL: {url}")
                 page = await context.new_page()
                 start_time = datetime.now(timezone.utc)
                 try:
@@ -49,7 +52,7 @@ class DirectScanner:
                     for frame in page.frames:
                         try:
                             all_content.append(await frame.content())
-                        except:
+                        except Exception:
                             continue
                     
                     combined_content = " ".join(all_content)
@@ -75,7 +78,7 @@ class DirectScanner:
                             results.append({"url": url, "total": 0, "new": 0})
                             continue
                         
-                        print(f"[DIRECT-SCAN] Found {total_found} links on {url}")
+                        logger.info(f"[DIRECT-SCAN] Found {total_found} links on {url}")
                         new_links = await self.link_manager.check_links(
                             session=session,
                             raw_links=list(found_links),
@@ -95,7 +98,7 @@ class DirectScanner:
                         results.append({"url": url, "total": total_found, "new": new_added})
                         
                 except Exception as e:
-                    print(f"[DIRECT-SCAN] Error scanning {url}: {e}")
+                    logger.error(f"[DIRECT-SCAN] Error scanning {url}: {e}")
                     results.append({"url": url, "error": str(e)})
                 finally:
                     await page.close()
@@ -129,23 +132,23 @@ class DirectScanner:
             for unl_pattern in unl_patterns:
                 unlocker_matches = re.findall(unl_pattern, text)
                 for unlocker_url in unlocker_matches:
-                    print(f"[DIRECT-SCAN] Unlocker link detected ({unl_cfg.get('name', '?')}): {unlocker_url}")
+                    logger.info(f"[DIRECT-SCAN] Unlocker link detected ({unl_cfg.get('name', '?')}): {unlocker_url}")
                     try:
                         unlocked = await unlocker.unlock(unlocker_url)
                         if unlocked:
-                            print(f"[DIRECT-SCAN] Unlocked {len(unlocked)} link(s) from {unlocker_url}")
+                            logger.info(f"[DIRECT-SCAN] Unlocked {len(unlocked)} link(s) from {unlocker_url}")
                             found_links.update(unlocked)
                         else:
-                            print(f"[DIRECT-SCAN] No links unlocked from {unlocker_url}")
+                            logger.info(f"[DIRECT-SCAN] No links unlocked from {unlocker_url}")
                     except Exception as e:
-                        print(f"[DIRECT-SCAN] Unlock failed for {unlocker_url}: {e}")
+                        logger.error(f"[DIRECT-SCAN] Unlock failed for {unlocker_url}: {e}")
 
         if not found_links:
-            print("[DIRECT-SCAN] No links found in provided text.")
+            logger.info("[DIRECT-SCAN] No links found in provided text.")
             return []
 
         total_found = len(found_links)
-        print(f"[DIRECT-SCAN] Found {total_found} links in text.")
+        logger.info(f"[DIRECT-SCAN] Found {total_found} links in text.")
 
         async with AsyncSessionLocal() as session:
             new_links = await self.link_manager.check_links(

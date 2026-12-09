@@ -15,6 +15,9 @@ from app.db.database import get_db_ctx
 from app.db.models import DownloadLink
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
+import logging
+
+logger = logging.getLogger(__name__)
 
 def clean_filename(filename):
     if not filename:
@@ -147,9 +150,9 @@ async def _load_db_releases(seen_filenames: set) -> list[dict]:
         async with get_db_ctx() as session:
             stmt = select(DownloadLink).options(selectinload(DownloadLink.metadata_rel))
             db_links = (await session.execute(stmt)).scalars().all()
-        print(f"Loaded {len(db_links)} link(s) from DDLtower database.")
+        logger.info(f"Loaded {len(db_links)} link(s) from DDLtower database.")
     except Exception as e:
-        print(f"Warning: Could not read from database: {e}")
+        logger.warning(f"Warning: Could not read from database: {e}")
 
     local_tz = datetime.now().astimezone().tzinfo
     parsed_list = []
@@ -192,9 +195,9 @@ async def _load_db_releases(seen_filenames: set) -> list[dict]:
 
 def _load_input_file_releases(input_file: str, seen_filenames: set) -> list[dict]:
     if not os.path.exists(input_file):
-        print(f"Error: Input file '{input_file}' does not exist.")
+        logger.error(f"Error: Input file '{input_file}' does not exist.")
         sys.exit(1)
-    print(f"Reading extra releases from file: {input_file}")
+    logger.info(f"Reading extra releases from file: {input_file}")
 
     parsed_list = []
     if input_file.endswith(".json"):
@@ -261,9 +264,9 @@ def _load_and_merge_existing(output_dir: str, parsed_list: list[dict]) -> list[d
                     )
             else:
                 existing_releases = loaded_data
-            print(f"Loaded {len(existing_releases)} existing release(s) from {os.path.basename(db_path)}.")
+            logger.info(f"Loaded {len(existing_releases)} existing release(s) from {os.path.basename(db_path)}.")
         except Exception as e:
-            print(f"Warning: Failed to load existing database: {e}")
+            logger.error(f"Warning: Failed to load existing database: {e}")
 
     valid_existing = []
     for item in existing_releases:
@@ -277,7 +280,7 @@ def _load_and_merge_existing(output_dir: str, parsed_list: list[dict]) -> list[d
                     item[k] = v
             valid_existing.append(item)
         except ValueError:
-            print(f"[EXPORT] Excluding invalid/obfuscated existing release from merge: {fname}")
+            logger.info(f"[EXPORT] Excluding invalid/obfuscated existing release from merge: {fname}")
 
     existing_filenames = {item["filename"] for item in valid_existing}
     merged_list = list(valid_existing)
@@ -294,9 +297,9 @@ def _prepare_git_repo(clone_dir: str, auth_url: str) -> None:
     os.makedirs(clone_dir, exist_ok=True)
     git_dir = os.path.join(clone_dir, ".git")
     if not os.path.exists(git_dir):
-        print("[GIT] Cloning default branch from remote...")
+        logger.info("[GIT] Cloning default branch from remote...")
         if os.path.exists(clone_dir) and os.listdir(clone_dir):
-            print(f"[GIT] Cleaning clone directory {clone_dir}...")
+            logger.info(f"[GIT] Cleaning clone directory {clone_dir}...")
             shutil.rmtree(clone_dir)
             os.makedirs(clone_dir, exist_ok=True)
         run_git_cmd(["git", "clone", auth_url, "."], cwd=clone_dir)
@@ -307,10 +310,10 @@ def _prepare_git_repo(clone_dir: str, auth_url: str) -> None:
                     lock_path = os.path.join(root, file)
                     try:
                         os.remove(lock_path)
-                        print(f"[GIT] Removed stale lock file: {lock_path}")
+                        logger.info(f"[GIT] Removed stale lock file: {lock_path}")
                     except Exception as e:
-                        print(f"[GIT] Warning: could not remove {lock_path}: {e}")
-        print("[GIT] Updating remote URL and fetching...")
+                        logger.warning(f"[GIT] Warning: could not remove {lock_path}: {e}")
+        logger.info("[GIT] Updating remote URL and fetching...")
         run_git_cmd(["git", "remote", "set-url", "origin", auth_url], cwd=clone_dir)
         run_git_cmd(["git", "fetch", "--prune", "origin"], cwd=clone_dir)
 
@@ -321,7 +324,7 @@ def _prepare_git_repo(clone_dir: str, auth_url: str) -> None:
 
 
 def _update_changelog_on_main(clone_dir: str, timestamp: str, total_entries: int) -> None:
-    print("[GIT] Updating CHANGELOG.md on main branch to trigger workflow...")
+    logger.info("[GIT] Updating CHANGELOG.md on main branch to trigger workflow...")
     try:
         run_git_cmd(["git", "fetch", "origin", "main"], cwd=clone_dir)
         run_git_cmd(["git", "checkout", "-f", "main"], cwd=clone_dir)
@@ -345,15 +348,15 @@ def _update_changelog_on_main(clone_dir: str, timestamp: str, total_entries: int
         run_git_cmd(["git", "add", "CHANGELOG.md"], cwd=clone_dir)
         run_git_cmd(["git", "commit", "-m", f"docs: update changelog {timestamp}"], cwd=clone_dir)
         run_git_cmd(["git", "push", "origin", "main"], cwd=clone_dir)
-        print("[GIT] CHANGELOG.md updated and pushed to main branch successfully!")
+        logger.info("[GIT] CHANGELOG.md updated and pushed to main branch successfully!")
     except Exception as e:
-        print(f"[GIT] Warning: Failed to update CHANGELOG.md on main branch: {e}")
+        logger.error(f"[GIT] Warning: Failed to update CHANGELOG.md on main branch: {e}")
 
 
 def _sync_git_remote(generated_files: list[tuple[str, bytes]], total_entries: int) -> None:
-    print("--- [GIT] Git Remote Sync Operations ---")
+    logger.info("--- [GIT] Git Remote Sync Operations ---")
     if not settings.GIT_REPO_URL:
-        print("ERROR: git.repo_url is not configured.")
+        logger.error("ERROR: git.repo_url is not configured.")
         return
 
     clone_dir = settings.GIT_CLONE_DIR
@@ -365,14 +368,14 @@ def _sync_git_remote(generated_files: list[tuple[str, bytes]], total_entries: in
     except Exception:
         pass
 
-    print(f"[GIT] Creating orphan commit on branch '{settings.GIT_BRANCH}'...")
+    logger.info(f"[GIT] Creating orphan commit on branch '{settings.GIT_BRANCH}'...")
     try:
         run_git_cmd(["git", "checkout", "--detach"], cwd=clone_dir)
     except Exception:
         pass
     try:
         run_git_cmd(["git", "branch", "-D", settings.GIT_BRANCH], cwd=clone_dir)
-        print(f"[GIT] Deleted existing local branch '{settings.GIT_BRANCH}'.")
+        logger.info(f"[GIT] Deleted existing local branch '{settings.GIT_BRANCH}'.")
     except Exception:
         pass
     run_git_cmd(["git", "checkout", "--orphan", settings.GIT_BRANCH], cwd=clone_dir)
@@ -384,16 +387,16 @@ def _sync_git_remote(generated_files: list[tuple[str, bytes]], total_entries: in
     elif os.path.isdir(os.path.join(clone_dir, "data")):
         git_target_dir = os.path.join(clone_dir, "data")
 
-    print(f"[GIT] Copying files to: {git_target_dir}")
+    logger.info(f"[GIT] Copying files to: {git_target_dir}")
     os.makedirs(git_target_dir, exist_ok=True)
 
     files_added = []
     for fname, fbytes in generated_files:
         if settings.GIT_EXPORT_TYPE == "stats" and fname != "stats.db.gz":
-            print(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is stats)")
+            logger.info(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is stats)")
             continue
         if settings.GIT_EXPORT_TYPE == "data" and fname != "data.db.gz":
-            print(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is data)")
+            logger.info(f"[GIT] Skipping {fname} from Git sync (GIT_EXPORT_TYPE is data)")
             continue
 
         git_file_path = os.path.join(git_target_dir, fname)
@@ -403,24 +406,24 @@ def _sync_git_remote(generated_files: list[tuple[str, bytes]], total_entries: in
         files_added.append(fname)
 
     if not files_added:
-        print("[GIT] No files to export, skipping commit.")
+        logger.info("[GIT] No files to export, skipping commit.")
         return
 
-    print("[GIT] Committing orphan snapshot...")
+    logger.info("[GIT] Committing orphan snapshot...")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     run_git_cmd(["git", "commit", "-m", f"update data: {timestamp}"], cwd=clone_dir)
-    print("[GIT] Force-pushing orphan commit to remote (single-commit branch)...")
+    logger.info("[GIT] Force-pushing orphan commit to remote (single-commit branch)...")
     run_git_cmd(["git", "push", "origin", settings.GIT_BRANCH, "--force"], cwd=clone_dir)
-    print("[GIT] Push completed successfully!")
+    logger.info("[GIT] Push completed successfully!")
     _update_changelog_on_main(clone_dir, timestamp, total_entries)
 
 
 class ExportService:
     @staticmethod
     async def run_export(export_type: str = "all", output_dir: Optional[str] = None, input_file: Optional[str] = None):
-        print(f"--- Starting Export (Type: {export_type}) ---")
+        logger.info(f"--- Starting Export (Type: {export_type}) ---")
         output_dir = output_dir or settings.DATA_EXPORT_DIR
-        print(f"Local output directory: {output_dir}")
+        logger.info(f"Local output directory: {output_dir}")
         os.makedirs(output_dir, exist_ok=True)
 
         seen_filenames = set()
@@ -435,7 +438,7 @@ class ExportService:
             data_db_path = os.path.join(output_dir, "data.db.gz")
             rows = [[item.get(k) for k in _DATA_DB_KEYS] for item in merged_list]
             compressed_bytes = await asyncio.to_thread(_write_gzip_db, data_db_path, {"keys": _DATA_DB_KEYS, "rows": rows})
-            print(f"SUCCESS: Saved explorer database to: {data_db_path}")
+            logger.info(f"SUCCESS: Saved explorer database to: {data_db_path}")
             generated_files.append(("data.db.gz", compressed_bytes))
 
         if export_type in ("all", "stats"):
@@ -444,7 +447,7 @@ class ExportService:
             compressed_stats_bytes = await asyncio.to_thread(
                 _write_gzip_db, stats_db_path, {"keys": _STATS_DB_KEYS, "rows": stats_rows}
             )
-            print(f"SUCCESS: Saved stats database to: {stats_db_path}")
+            logger.info(f"SUCCESS: Saved stats database to: {stats_db_path}")
             generated_files.append(("stats.db.gz", compressed_stats_bytes))
 
         if settings.GIT_ENABLED:

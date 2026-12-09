@@ -10,6 +10,9 @@ from app.db.models import DownloadLink, MediaMetadata
 from app.services.tmdb import tmdb_service
 from app.services.parser_service import parser_service
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class EnrichmentService:
     @staticmethod
@@ -69,7 +72,7 @@ class EnrichmentService:
 
         if not existing_meta:
             search_title = parser_service.clean_search_title(link.title)
-            print(f"[ENRICHMENT] 🔍 Searching TMDb for: {search_title} ({link.year or 'any year'})")
+            logger.info(f"[ENRICHMENT] 🔍 Searching TMDb for: {search_title} ({link.year or 'any year'})")
             res_data = None
             
             if force_imdb_id:
@@ -84,7 +87,7 @@ class EnrichmentService:
             
             if res_data:
                 official_title = res_data.get("official_title")
-                print(f"[ENRICHMENT] ✅ Found match: {official_title} ({res_data.get('year')})")
+                logger.info(f"[ENRICHMENT] ✅ Found match: {official_title} ({res_data.get('year')})")
                 imdb_id = res_data.get("imdb_id")
                 if not imdb_id:
                     tmdb_id = res_data.get("tmdb_id")
@@ -181,7 +184,7 @@ class EnrichmentService:
         """
         Processes a batch of links for enrichment.
         """
-        print(f"[ENRICHMENT] Processing {len(links)} links for enrichment...")
+        logger.info(f"[ENRICHMENT] Processing {len(links)} links for enrichment...")
         # First, ensure all links have technical parsing done
         count = 0
         for link in links:
@@ -251,6 +254,6 @@ class EnrichmentService:
             
             titles_count += 1
             if titles_count % 20 == 0:
-                print(f"[ENRICHMENT] Progress: {titles_count}/{len(needed)} unique titles processed...")
+                logger.info(f"[ENRICHMENT] Progress: {titles_count}/{len(needed)} unique titles processed...")
 
 enrichment_service = EnrichmentService()

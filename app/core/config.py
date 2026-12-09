@@ -4,6 +4,9 @@ from pathlib import Path
 from typing import List, Optional
 from pydantic_settings import BaseSettings
 from pydantic import BaseModel, ConfigDict
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Configuration directory path
 CONFIG_DIR = Path(__file__).parent.parent.parent / "config"
@@ -16,7 +19,7 @@ if CONFIG_FILE.exists():
         with open(CONFIG_FILE, "r") as f:
             _yaml_config = yaml.safe_load(f) or {}
     except Exception as e:
-        print(f"Error loading config.yaml: {e}")
+        logger.error(f"Error loading config.yaml: {e}")
 
 def _detect_version() -> str:
     env_ver = os.getenv("APP_VERSION")

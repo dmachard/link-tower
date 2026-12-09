@@ -7,6 +7,9 @@ from urllib.parse import urlparse
 from app.debrid.debrid import debrid_service
 from app.core.config import settings
 from app.core.utils import parse_size
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class GenericHoster:
@@ -260,7 +263,7 @@ class Hoster:
         if direct_links:
             total = len(direct_links)
             done = 0
-            print(f"[HOSTER] Checking {total} links...")
+            logger.info(f"[HOSTER] Checking {total} links...")
             sem = _get_global_hoster_semaphore()
             delay = float(getattr(settings, "HOSTER_CHECK_DELAY_SECONDS", 0) or 0)
             async with aiohttp.ClientSession() as session:
@@ -275,11 +278,11 @@ class Hoster:
                             detail = res.get("filename") or link
                             if status == "ERROR":
                                 detail = f"{link} ({res['error']})" if res.get("error") else link
-                            print(f"[HOSTER] [{done}/{total}] {label} | {status} | {detail}")
+                            logger.info(f"[HOSTER] [{done}/{total}] {label} | {status} | {detail}")
                             return link, res
                         except Exception as e:
                             done += 1
-                            print(f"[HOSTER] [{done}/{total}] {label} | ERROR | {link}: {e}")
+                            logger.error(f"[HOSTER] [{done}/{total}] {label} | ERROR | {link}: {e}")
                             return link, {"status": "error", "error": str(e)}
                         finally:
                             if delay > 0:

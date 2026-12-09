@@ -9,6 +9,13 @@ from app.core.config import settings
 from app.api import (
     config, downloads, releases, scan, stats, tmdb, rss, browser
 )
+import logging
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
 
 app = FastAPI(title=settings.APP_NAME)
 
@@ -51,7 +58,7 @@ async def startup():
     if settings.APP_ROLE != "web":
         start_scheduler()
     else:
-        print("[MAIN] APP_ROLE=web: scheduler disabled (handled by worker container).")
+        logger.info("[MAIN] APP_ROLE=web: scheduler disabled (handled by worker container).")
 
 import os
 os.makedirs(settings.POSTER_DIR, exist_ok=True)

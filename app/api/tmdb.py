@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.db.models import DownloadLink, MediaMetadata
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -66,7 +69,7 @@ async def search_tmdb(query: str, type: str = "movie", lang: str = None):
                     })
             return results
     except Exception as e:
-        print(f"[API] TMDb search error: {e}")
+        logger.error(f"[API] TMDb search error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/releases/identify")
@@ -144,5 +147,5 @@ async def identify_release(req: IdentificationRequest, db: AsyncSession = Depend
             "category": "series" if req.category in ["tv", "series"] else "movie",
         }
     except Exception as e:
-        print(f"[API] Identification error: {e}")
+        logger.error(f"[API] Identification error: {e}")
         raise HTTPException(status_code=500, detail=str(e))

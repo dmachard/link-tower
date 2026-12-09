@@ -2,6 +2,9 @@ import aiohttp
 import asyncio
 from typing import Dict, List, Any
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class AllDebridClient:
     def __init__(self, apikey: str = settings.ALLDEBRID_API_KEY):
@@ -15,7 +18,7 @@ class AllDebridClient:
         Supports batching (100 links per request).
         """
         if not self.apikey:
-            print("[ALLDEBRID] Warning: No API Key configured.")
+            logger.warning("[ALLDEBRID] Warning: No API Key configured.")
             return {}
 
         if not links:
@@ -27,7 +30,7 @@ class AllDebridClient:
         async with aiohttp.ClientSession() as session:
             for i in range(0, len(links), batch_size):
                 batch = links[i:i + batch_size]
-                print(f"[ALLDEBRID] Checking availability of {len(batch)} links... (batch #{i//batch_size + 1})")
+                logger.info(f"[ALLDEBRID] Checking availability of {len(batch)} links... (batch #{i//batch_size + 1})")
                 
                 try:
                     data = aiohttp.FormData()
@@ -41,14 +44,14 @@ class AllDebridClient:
                         data=data
                     ) as response:
                         if response.status != 200:
-                            print(f"[ALLDEBRID] Batch #{i//batch_size + 1}: HTTP Error {response.status}")
+                            logger.error(f"[ALLDEBRID] Batch #{i//batch_size + 1}: HTTP Error {response.status}")
                             continue
 
                         try:
                             response_data = await response.json()
                         except Exception:
                             body = await response.text()
-                            print(f"[ALLDEBRID] Batch #{i//batch_size + 1}: Failed to parse JSON. Response: {body[:100]}...")
+                            logger.error(f"[ALLDEBRID] Batch #{i//batch_size + 1}: Failed to parse JSON. Response: {body[:100]}...")
                             continue
                         
                         if response_data.get("status") == "success":
@@ -66,15 +69,15 @@ class AllDebridClient:
                                     }
                                 else:
                                     results[original_link] = {"status": "unknown"}
-                            print(f"[ALLDEBRID] Batch #{i//batch_size + 1} processed successfully.")
+                            logger.info(f"[ALLDEBRID] Batch #{i//batch_size + 1} processed successfully.")
                         else:
                             err = response_data.get("error", {})
-                            print(f"[ALLDEBRID] Batch #{i//batch_size + 1}: API Error: {err.get('message', 'Unknown')}")
+                            logger.error(f"[ALLDEBRID] Batch #{i//batch_size + 1}: API Error: {err.get('message', 'Unknown')}")
                             
                 except asyncio.TimeoutError:
-                    print(f"[ALLDEBRID] Batch #{i//batch_size + 1}: Timeout while checking links.")
+                    logger.info(f"[ALLDEBRID] Batch #{i//batch_size + 1}: Timeout while checking links.")
                 except Exception as e:
-                    print(f"[ALLDEBRID] Batch #{i//batch_size + 1}: Exception ({type(e).__name__}): {str(e)}")
+                    logger.info(f"[ALLDEBRID] Batch #{i//batch_size + 1}: Exception ({type(e).__name__}): {str(e)}")
 
         return results
 

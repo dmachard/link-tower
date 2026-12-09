@@ -12,6 +12,9 @@ from app.core.config import settings
 from pathlib import Path
 import html
 import re
+import logging
+
+logger = logging.getLogger(__name__)
 
 async def json_serial(obj):
     """JSON serializer for objects not serializable by default json code"""
@@ -246,7 +249,7 @@ class MaintenanceService:
                     
                     await session.commit()
                 except Exception as e:
-                    print(f"[MAINTENANCE] Repair error for {meta.imdb_id}: {e}")
+                    logger.error(f"[MAINTENANCE] Repair error for {meta.imdb_id}: {e}")
 
     @staticmethod
     async def repair_links_tech_metadata():
@@ -317,7 +320,7 @@ class MaintenanceService:
         from app.services.parser_service import parser_service
         from sqlalchemy import select, delete
 
-        print("[MAINTENANCE] Running repair on DownloadHistory...")
+        logger.info("[MAINTENANCE] Running repair on DownloadHistory...")
         async with AsyncSessionLocal() as session:
             # 1. Fetch all download history entries
             stmt = select(DownloadHistory)
@@ -383,7 +386,7 @@ class MaintenanceService:
 
             if updated_count > 0:
                 await session.commit()
-                print(f"[MAINTENANCE] Enriched {updated_count} history entries.")
+                logger.info(f"[MAINTENANCE] Enriched {updated_count} history entries.")
                 
             # 3. Deduplicate history
             # Re-fetch entries to have updated metadata
@@ -408,7 +411,7 @@ class MaintenanceService:
                     if not val: return ""
                     try:
                         return str(int(val)).zfill(2)
-                    except:
+                    except (ValueError, TypeError):
                         return str(val).strip().upper()
                 
                 s_str = norm_se(entry.season)
@@ -428,7 +431,7 @@ class MaintenanceService:
                 del_stmt = delete(DownloadHistory).where(DownloadHistory.id.in_(deleted_ids))
                 await session.execute(del_stmt)
                 await session.commit()
-                print(f"[MAINTENANCE] Deleted {len(deleted_ids)} duplicate history entries.")
+                logger.info(f"[MAINTENANCE] Deleted {len(deleted_ids)} duplicate history entries.")
                 return updated_count, len(deleted_ids)
             
             return updated_count, 0

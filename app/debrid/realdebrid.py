@@ -2,6 +2,9 @@ import aiohttp
 import asyncio
 from typing import Dict, List, Any
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class RealDebridClient:
     def __init__(self, apikey: str = settings.REALDEBRID_API_KEY):
@@ -15,7 +18,7 @@ class RealDebridClient:
         so we run them in parallel.
         """
         if not self.apikey:
-            print("[REALDEBRID] Warning: No API Key configured.")
+            logger.warning("[REALDEBRID] Warning: No API Key configured.")
             return {}
 
         if not links:
@@ -36,7 +39,7 @@ class RealDebridClient:
                             try:
                                 err_data = await response.json()
                                 return link, {"status": "error", "error": err_data.get("error", f"HTTP {response.status}")}
-                            except:
+                            except Exception:
                                 return link, {"status": "error", "error": f"HTTP {response.status}"}
                         
                         resp_data = await response.json()
@@ -79,7 +82,7 @@ class RealDebridClient:
                         try:
                             err_data = await response.json()
                             return {"status": "error", "error": err_data.get("error", f"HTTP {response.status}")}
-                        except:
+                        except Exception:
                             return {"status": "error", "error": f"HTTP {response.status}"}
                     
                     resp_data = await response.json()

@@ -11,6 +11,9 @@ from app.core.link import LinkManager
 from app.services.enrichment_service import enrichment_service
 from app.core.config import settings
 from app.db.database import get_db_ctx
+import logging
+
+logger = logging.getLogger(__name__)
 
 async def get_scrapers():
     """Initialize scrapers based on settings."""
@@ -21,7 +24,7 @@ async def get_scrapers():
 
 async def run_scraper(scraper):
     """Run a single scraper and process found links."""
-    print(f"[SCHEDULER] Running scraper: {scraper.name}")
+    logger.info(f"[SCHEDULER] Running scraper: {scraper.name}")
     try:
         manager = LinkManager()
         async for batch in scraper.run():
@@ -105,10 +108,10 @@ async def run_scraper(scraper):
                                         return False
                                     
                                     if not matches_allowed_years(year_found, allowed_years):
-                                        print(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: Year {year_found} not in allowed years {allowed_years}")
+                                        logger.info(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: Year {year_found} not in allowed years {allowed_years}")
                                         should_download = False
                                 else:
-                                    print(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: No year found for release and year filters {allowed_years} are active")
+                                    logger.info(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: No year found for release and year filters {allowed_years} are active")
                                     should_download = False
                             
                             allowed_keywords = batch.get("auto_download_keywords", [])
@@ -127,7 +130,7 @@ async def run_scraper(scraper):
                                         break
                                 
                                 if not keyword_found:
-                                    print(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: No keyword from {allowed_keywords} found in release")
+                                    logger.info(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: No keyword from {allowed_keywords} found in release")
                                     should_download = False
                             
                             allowed_resolutions = batch.get("auto_download_resolutions", [])
@@ -148,7 +151,7 @@ async def run_scraper(scraper):
                                         break
                                         
                                 if not resolution_found:
-                                    print(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: No resolution from {allowed_resolutions} found in release")
+                                    logger.info(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: No resolution from {allowed_resolutions} found in release")
                                     should_download = False
                             
                             # Filter by excluded genres if configured
@@ -176,7 +179,7 @@ async def run_scraper(scraper):
                                             excluded_matched.append(ex_g)
                                             
                                     if excluded_matched:
-                                        print(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: Excluded genre(s) matched: {excluded_matched}")
+                                        logger.info(f"[SCHEDULER] [{scraper.name}] ⏭ Auto-download skipped: Excluded genre(s) matched: {excluded_matched}")
                                         should_download = False
 
                             if should_download:
@@ -194,24 +197,24 @@ async def run_scraper(scraper):
     except Exception as e:
         if isinstance(e, RuntimeError) and ("closed" in str(e).lower() or "finalized" in str(e).lower() or "no running" in str(e).lower()):
             return
-        print(f"[SCHEDULER] Error running scraper {scraper.name}: {e}")
+        logger.error(f"[SCHEDULER] Error running scraper {scraper.name}: {e}")
         traceback.print_exc()
 
 async def post_scraping_flow():
     """Runs categorization and handles auto-export if enabled."""
-    print(f"[SCHEDULER] [{datetime_now()}] Triggering categorization/enrichment...")
+    logger.info(f"[SCHEDULER] [{datetime_now()}] Triggering categorization/enrichment...")
     async with get_db_ctx() as db:
         await enrichment_service.enrich_links(db)
         from app.services.source_service import check_sources_novelty
         await check_sources_novelty(db)
         
     if settings.AUTO_EXPORT_ENABLED:
-        print(f"[SCHEDULER] [{datetime_now()}] Auto-export triggered (Type: {settings.AUTO_EXPORT_TYPE})")
+        logger.info(f"[SCHEDULER] [{datetime_now()}] Auto-export triggered (Type: {settings.AUTO_EXPORT_TYPE})")
         try:
             from app.services.export_service import ExportService
             await ExportService.run_export(export_type=settings.AUTO_EXPORT_TYPE)
         except Exception as e:
-            print(f"[SCHEDULER] Error during auto-export: {e}")
+            logger.error(f"[SCHEDULER] Error during auto-export: {e}")
 
 async def _delegate_auto_download(links: list):
     """Delegate auto-download from worker container to web container so active_downloads stays visible in UI."""
@@ -221,10 +224,10 @@ async def _delegate_auto_download(links: list):
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.post(url, json={"urls": links, "is_auto": True})
             resp.raise_for_status()
-            print(f"[SCHEDULER] Delegated auto-download ({len(links)} link(s)) to {url}")
+            logger.info(f"[SCHEDULER] Delegated auto-download ({len(links)} link(s)) to {url}")
             return
     except Exception as e:
-        print(f"[SCHEDULER] Failed to delegate auto-download to {url} ({e}), falling back locally.")
+        logger.error(f"[SCHEDULER] Failed to delegate auto-download to {url} ({e}), falling back locally.")
     from app.services.download_tasks import run_download_task
     await run_download_task(links, is_auto=True)
 
@@ -302,7 +305,7 @@ async def run_scrapers(source_name: str = None):
                 if scraper.name.lower() != source_name.lower():
                     continue
             elif not scraper.enabled:
-                print(f"[SCHEDULER] Skipping scraper {scraper.name} (disabled in config)")
+                logger.info(f"[SCHEDULER] Skipping scraper {scraper.name} (disabled in config)")
                 continue
             
             await run_scraper(scraper)
@@ -343,8 +346,8 @@ def _next_interval_seconds() -> float:
 async def scheduler_loop():
     """Main scheduler loop."""
     jitter_min = max(0, getattr(settings, "SCAN_INTERVAL_JITTER_MINUTES", 0))
-    print(f"[SCHEDULER] Starting loop with global interval: {settings.SCAN_INTERVAL_MINUTES} minutes (±{jitter_min}m jitter)")
-    print(f"[SCHEDULER] Global allowed window: {settings.SCAN_START_HOUR:02d}h to {settings.SCAN_END_HOUR:02d}h")
+    logger.info(f"[SCHEDULER] Starting loop with global interval: {settings.SCAN_INTERVAL_MINUTES} minutes (±{jitter_min}m jitter)")
+    logger.info(f"[SCHEDULER] Global allowed window: {settings.SCAN_START_HOUR:02d}h to {settings.SCAN_END_HOUR:02d}h")
     
     import time
     from datetime import datetime
@@ -378,14 +381,14 @@ async def scheduler_loop():
                         if isinstance(schedule_hour_val, str) and ":" in schedule_hour_val:
                             try:
                                 sc_hour = int(schedule_hour_val.split(":")[0])
-                            except:
+                            except ValueError:
                                 pass
                 
                 if sc_hour is not None:
                     # Scheduled scraper: runs only at specific hour, ignoring global window
                     if current_hour == sc_hour:
                         if last_run_dates.get(scraper.name) != today_str:
-                            print(f"[SCHEDULER] [{datetime_now()}] Triggering scheduled scraper: {scraper.name} (scheduled for {sc_hour:02d}h)")
+                            logger.info(f"[SCHEDULER] [{datetime_now()}] Triggering scheduled scraper: {scraper.name} (scheduled for {sc_hour:02d}h)")
                             last_run_dates[scraper.name] = today_str
                             async with get_scan_lock():
                                 await run_scraper(scraper)
@@ -395,14 +398,14 @@ async def scheduler_loop():
                     if is_in_scan_window():
                         next_run = next_run_times.get(scraper.name, 0)
                         if current_time >= next_run:
-                            print(f"[SCHEDULER] [{datetime_now()}] Triggering interval scraper: {scraper.name}")
+                            logger.info(f"[SCHEDULER] [{datetime_now()}] Triggering interval scraper: {scraper.name}")
                             next_run_times[scraper.name] = current_time + _next_interval_seconds()
                             async with get_scan_lock():
                                 await run_scraper(scraper)
                             run_any = True
             
             if run_any:
-                print(f"[SCHEDULER] [{datetime_now()}] Scrapers sequence finished.")
+                logger.info(f"[SCHEDULER] [{datetime_now()}] Scrapers sequence finished.")
                 await post_scraping_flow()
             
             # Print status update on first run, after any execution, or every 10 minutes (600 seconds)
@@ -424,7 +427,7 @@ async def scheduler_loop():
                             if isinstance(s_hour_val, str) and ":" in s_hour_val:
                                 try:
                                     s_hour = int(s_hour_val.split(":")[0])
-                                except:
+                                except ValueError:
                                     pass
                     
                     if s_hour is not None:
@@ -441,9 +444,9 @@ async def scheduler_loop():
                             next_runs_info.append(f"{s.name} (waiting for scan window)")
                 
                 if next_runs_info:
-                    print(f"[SCHEDULER] [{datetime_now()}] Next runs: {', '.join(next_runs_info)}")
+                    logger.info(f"[SCHEDULER] [{datetime_now()}] Next runs: {', '.join(next_runs_info)}")
                 else:
-                    print(f"[SCHEDULER] [{datetime_now()}] No active scrapers configured.")
+                    logger.info(f"[SCHEDULER] [{datetime_now()}] No active scrapers configured.")
             
             # Check conditions every 60 seconds
             await asyncio.sleep(60)
@@ -451,7 +454,7 @@ async def scheduler_loop():
         except Exception as e:
             if isinstance(e, RuntimeError) and ("closed" in str(e).lower() or "finalized" in str(e).lower() or "no running" in str(e).lower()):
                 break
-            print(f"[SCHEDULER] Critical error: {e}")
+            logger.error(f"[SCHEDULER] Critical error: {e}")
             traceback.print_exc()
             await asyncio.sleep(60)
 

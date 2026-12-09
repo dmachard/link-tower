@@ -1,6 +1,9 @@
 import math
 import re
 import unicodedata
+import logging
+
+logger = logging.getLogger(__name__)
 
 def normalize_title(title: str) -> str:
     """
@@ -134,13 +137,13 @@ async def save_error_dump(url: str, page) -> tuple:
             await page.screenshot(path=screenshot_abs, full_page=True, timeout=10000)
             screenshot_path = screenshot_rel
         except Exception as se:
-            print(f"[ERROR-DUMP] Failed to save full page screenshot: {se}")
+            logger.error(f"[ERROR-DUMP] Failed to save full page screenshot: {se}")
             # Try viewport screenshot as fallback
             try:
                 await page.screenshot(path=screenshot_abs, full_page=False, timeout=5000)
                 screenshot_path = screenshot_rel
             except Exception as se2:
-                print(f"[ERROR-DUMP] Failed to save fallback viewport screenshot: {se2}")
+                logger.error(f"[ERROR-DUMP] Failed to save fallback viewport screenshot: {se2}")
         
         # Save HTML
         try:
@@ -149,10 +152,10 @@ async def save_error_dump(url: str, page) -> tuple:
                 f.write(content)
             html_path = html_rel
         except Exception as he:
-            print(f"[ERROR-DUMP] Failed to save HTML: {he}")
+            logger.error(f"[ERROR-DUMP] Failed to save HTML: {he}")
             
         return screenshot_path, html_path
     except Exception as e:
-        print(f"[ERROR-DUMP] General failure: {e}")
+        logger.info(f"[ERROR-DUMP] General failure: {e}")
         traceback.print_exc()
         return None, None

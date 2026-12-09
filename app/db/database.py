@@ -6,6 +6,9 @@ from contextlib import asynccontextmanager
 from app.core.config import settings
 import os
 import asyncio
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Create data directory if it doesn't exist
 os.makedirs("./data", exist_ok=True)
@@ -72,15 +75,15 @@ async def init_db():
             inspector.execute("PRAGMA table_info(media_metadata)")
             columns = [col[1] for col in inspector.fetchall()]
             if columns and "rating" not in columns:
-                print("[DB] Migration: Adding 'rating' column to 'media_metadata' table")
+                logger.info("[DB] Migration: Adding 'rating' column to 'media_metadata' table")
                 sync_conn.connection.execute("ALTER TABLE media_metadata ADD COLUMN rating TEXT")
             
             if columns and "title_fr" not in columns:
-                print("[DB] Migration: Adding 'title_fr' column to 'media_metadata' table")
+                logger.info("[DB] Migration: Adding 'title_fr' column to 'media_metadata' table")
                 sync_conn.connection.execute("ALTER TABLE media_metadata ADD COLUMN title_fr TEXT")
 
             if columns and "genres" not in columns:
-                print("[DB] Migration: Adding 'genres' column to 'media_metadata' table")
+                logger.info("[DB] Migration: Adding 'genres' column to 'media_metadata' table")
                 sync_conn.connection.execute("ALTER TABLE media_metadata ADD COLUMN genres TEXT")
 
             # Add columns to download_links
@@ -89,10 +92,10 @@ async def init_db():
             new_dl_cols = ["network", "v_quality", "raw_title", "language", "audio", "channels"]
             for col in new_dl_cols:
                 if dl_columns and col not in dl_columns:
-                    print(f"[DB] Migration: Adding '{col}' column to 'download_links' table")
+                    logger.info(f"[DB] Migration: Adding '{col}' column to 'download_links' table")
                     sync_conn.connection.execute(f"ALTER TABLE download_links ADD COLUMN {col} TEXT")
             if dl_columns and "created_at" not in dl_columns:
-                print("[DB] Migration: Adding 'created_at' column to 'download_links' table")
+                logger.info("[DB] Migration: Adding 'created_at' column to 'download_links' table")
                 sync_conn.connection.execute("ALTER TABLE download_links ADD COLUMN created_at DATETIME")
             if dl_columns:
                 sync_conn.connection.execute(
@@ -106,7 +109,7 @@ async def init_db():
             if dh_columns:
                 for col in new_dh_cols:
                     if col not in dh_columns:
-                        print(f"[DB] Migration: Adding '{col}' column to 'download_history' table")
+                        logger.info(f"[DB] Migration: Adding '{col}' column to 'download_history' table")
                         sync_conn.connection.execute(f"ALTER TABLE download_history ADD COLUMN {col} TEXT")
 
             # Add columns to scraped_urls
@@ -114,10 +117,10 @@ async def init_db():
             su_columns = [col[1] for col in inspector.fetchall()]
             if su_columns:
                 if "screenshot_path" not in su_columns:
-                    print("[DB] Migration: Adding 'screenshot_path' column to 'scraped_urls' table")
+                    logger.info("[DB] Migration: Adding 'screenshot_path' column to 'scraped_urls' table")
                     sync_conn.connection.execute("ALTER TABLE scraped_urls ADD COLUMN screenshot_path TEXT")
                 if "html_path" not in su_columns:
-                    print("[DB] Migration: Adding 'html_path' column to 'scraped_urls' table")
+                    logger.info("[DB] Migration: Adding 'html_path' column to 'scraped_urls' table")
                     sync_conn.connection.execute("ALTER TABLE scraped_urls ADD COLUMN html_path TEXT")
 
             # Performance indexes for large download_links tables

@@ -17,6 +17,9 @@ from app.debrid.debrid import debrid_service
 from app.db.database import get_db, AsyncSessionLocal
 from app.db.models import DownloadHistory
 from pydantic import BaseModel
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -136,7 +139,7 @@ async def clear_all_downloads(db: AsyncSession = Depends(get_db)):
                 else:
                     item.unlink()
             except Exception as e:
-                print(f"[DOWNLOADS] Error clearing {item}: {e}")
+                logger.error(f"[DOWNLOADS] Error clearing {item}: {e}")
 
     return {"status": "success", "message": "All downloads cleared from interface"}
 
@@ -161,7 +164,7 @@ async def delete_download(filename: str, db: AsyncSession = Depends(get_db)):
             else:
                 path.unlink()
     except Exception as e:
-        print(f"[DOWNLOADS] Error unlinking {path}: {e}")
+        logger.error(f"[DOWNLOADS] Error unlinking {path}: {e}")
 
     return {"status": "success"}
 
@@ -278,9 +281,9 @@ async def _check_source_links_bg(job_key: str, source: str, urls: List[str]):
             update_alive_status=False,
             touch_other=True,
         )
-        print(f"[SOURCE-CHECK] {source}: {len(alive_urls)} alive, {len(dead_urls)} dead, {len(other_urls)} error/unknown")
+        logger.info(f"[SOURCE-CHECK] {source}: {len(alive_urls)} alive, {len(dead_urls)} dead, {len(other_urls)} error/unknown")
     except Exception as e:
-        print(f"[SOURCE-CHECK] Error checking {source}: {e}")
+        logger.error(f"[SOURCE-CHECK] Error checking {source}: {e}")
     finally:
         _SOURCE_CHECK_JOBS[job_key] = {"running": False}
 

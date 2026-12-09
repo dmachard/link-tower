@@ -9,6 +9,9 @@ from app.db.database import get_db
 from app.db.models import DownloadLink, ScrapedURL, MediaMetadata
 from app.core.config import settings
 from app.core.utils import parse_size, format_size
+import logging
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _STATS_CACHE = {}
@@ -251,7 +254,7 @@ async def clear_errors(url: str = None, db: AsyncSession = Depends(get_db)):
                     if os.path.exists(p):
                         os.remove(p)
                 except Exception as e:
-                    print(f"[DB] Error removing screenshot file {p}: {e}")
+                    logger.error(f"[DB] Error removing screenshot file {p}: {e}")
                 
         if r.html_path:
             path_data = r.html_path.lstrip('/')
@@ -265,7 +268,7 @@ async def clear_errors(url: str = None, db: AsyncSession = Depends(get_db)):
                     if os.path.exists(p):
                         os.remove(p)
                 except Exception as e:
-                    print(f"[DB] Error removing HTML dump file {p}: {e}")
+                    logger.error(f"[DB] Error removing HTML dump file {p}: {e}")
  
     # 2. Mark errors as ignored and clear paths in DB
     if url:
@@ -401,7 +404,7 @@ async def rescan_error(url: str, background_tasks: BackgroundTasks, db: AsyncSes
                     if os.path.exists(p):
                         os.remove(p)
                 except Exception as e:
-                    print(f"[DB] Error removing screenshot file {p}: {e}")
+                    logger.error(f"[DB] Error removing screenshot file {p}: {e}")
 
         if scraped_entry.html_path:
             path_data = scraped_entry.html_path.lstrip('/')
@@ -415,7 +418,7 @@ async def rescan_error(url: str, background_tasks: BackgroundTasks, db: AsyncSes
                     if os.path.exists(p):
                         os.remove(p)
                 except Exception as e:
-                    print(f"[DB] Error removing HTML dump file {p}: {e}")
+                    logger.error(f"[DB] Error removing HTML dump file {p}: {e}")
 
         # Mark as success (resolves the error)
         scraped_entry.status = "success"

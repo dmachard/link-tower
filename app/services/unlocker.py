@@ -5,6 +5,9 @@ from typing import List
 from playwright.async_api import async_playwright
 from app.core.config import settings
 from app.core.template_matcher import find_template, save_debug_match
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Path to the reference button image used for template matching.
 # Single template shared across all unlocker configs.
@@ -47,10 +50,8 @@ class LinkUnlocker:
                     try:
                         loc = page.locator(selector).first
                         if await loc.is_visible() and await loc.is_enabled():
-                            print(
-                                f"[UNLOCKER] Bypass selector '{selector}' detected and enabled. "
-                                f"Turnstile bypassed automatically."
-                            )
+                            logger.info(f"[UNLOCKER] Bypass selector '{selector}' detected and enabled. "
+                                f"Turnstile bypassed automatically.")
                             return True
                     except Exception:
                         pass
@@ -60,21 +61,19 @@ class LinkUnlocker:
             match = await asyncio.to_thread(find_template, screenshot_bytes, template_path, min_confidence)
             last_match = match
 
-            print(
-                f"[UNLOCKER] Template match confidence: {match.confidence:.3f} "
-                f"(threshold {min_confidence})"
-            )
+            logger.info(f"[UNLOCKER] Template match confidence: {match.confidence:.3f} "
+                f"(threshold {min_confidence})")
 
             if match.found:
                 cx, cy = match.center
-                print(f"[UNLOCKER] Template found, clicking at ({cx}, {cy})...")
+                logger.info(f"[UNLOCKER] Template found, clicking at ({cx}, {cy})...")
                 try:
                     await asyncio.to_thread(
                         save_debug_match,
                         screenshot_bytes, match, "data/error_dumps/template_success.png"
                     )
                 except Exception as dump_err:
-                    print(f"[UNLOCKER] Failed to save success template debug dump: {dump_err}")
+                    logger.error(f"[UNLOCKER] Failed to save success template debug dump: {dump_err}")
                 await page.mouse.click(cx, cy)
                 return True
 
@@ -88,14 +87,14 @@ class LinkUnlocker:
                     last_screenshot_bytes, last_match, "data/error_dumps/template_miss.png"
                 )
             except Exception as dump_err:
-                print(f"[UNLOCKER] Failed to save template debug dump: {dump_err}")
+                logger.error(f"[UNLOCKER] Failed to save template debug dump: {dump_err}")
 
-        print("[UNLOCKER] WARNING: Template not found within timeout.")
+        logger.warning("[UNLOCKER] WARNING: Template not found within timeout.")
         return False
 
     async def unlock(self, url: str, extra_patterns: List[str] = None) -> List[str]:
         """Unlocks a dl-protect.link and returns the final file hoster links."""
-        print(f"[UNLOCKER] Starting unlock process for: {url}")
+        logger.info(f"[UNLOCKER] Starting unlock process for: {url}")
         
         from app.services.browser_manager import browser_manager
         
@@ -106,7 +105,7 @@ class LinkUnlocker:
             max_attempts = 3
             for attempt in range(1, max_attempts + 1):
                 if attempt > 1:
-                    print(f"[UNLOCKER] Retry attempt {attempt}/{max_attempts} for: {url}")
+                    logger.info(f"[UNLOCKER] Retry attempt {attempt}/{max_attempts} for: {url}")
                 
                 try:
                     # Reconnect if browser not set or connection lost
@@ -121,17 +120,17 @@ class LinkUnlocker:
                     # --- Auto-close all popups at Chromium level ---
                     async def handle_popup(popup):
                         try:
-                            print(f"[UNLOCKER] Blocked popup window at Chromium level.")
+                            logger.info(f"[UNLOCKER] Blocked popup window at Chromium level.")
                             await popup.close()
                         except Exception:
                             pass
                     page.on("popup", handle_popup)
 
                     # IMPORTANT: Force navigation to the target URL
-                    print(f"[UNLOCKER] Navigating to target URL: {url}")
+                    logger.info(f"[UNLOCKER] Navigating to target URL: {url}")
                     await page.goto(url, wait_until="domcontentloaded", timeout=45000)
 
-                    print(f"[UNLOCKER] Page title: '{await page.title()}'")
+                    logger.info(f"[UNLOCKER] Page title: '{await page.title()}'")
       
                     # --- Find Matching Unlocker Config ---
                     matched_unlocker = {}
@@ -142,12 +141,12 @@ class LinkUnlocker:
                             break
                     
                     if matched_unlocker:
-                        print(f"[UNLOCKER] Using config for: {matched_unlocker.get('name', 'Unknown')}")
+                        logger.info(f"[UNLOCKER] Using config for: {matched_unlocker.get('name', 'Unknown')}")
 
                     # --- Configurable Mirror Traversal ---
                     mirror_selector = matched_unlocker.get("mirror_selector")
                     if mirror_selector:
-                        print(f"[UNLOCKER] Looking for mirror link with selector: {mirror_selector}")
+                        logger.info(f"[UNLOCKER] Looking for mirror link with selector: {mirror_selector}")
                         try:
                             delay = matched_unlocker.get("wait_delay", 0)
                             if delay:
@@ -157,7 +156,7 @@ class LinkUnlocker:
                             try:
                                 await mirror_locator.first.wait_for(state="attached", timeout=10000)
                             except Exception:
-                                print("[UNLOCKER] Mirror selector not found after wait timeout.")
+                                logger.info("[UNLOCKER] Mirror selector not found after wait timeout.")
                             count = await mirror_locator.count()
                             if count > 0:
                                 mirror_url = await mirror_locator.first.get_attribute("href") or await mirror_locator.first.get_attribute("action")
@@ -165,12 +164,12 @@ class LinkUnlocker:
                                     if not mirror_url.startswith("http"):
                                         from urllib.parse import urljoin
                                         mirror_url = urljoin(url, mirror_url)
-                                    print(f"[UNLOCKER] SUCCESS: Found mirror link ({mirror_url}). Navigating...")
+                                    logger.info(f"[UNLOCKER] SUCCESS: Found mirror link ({mirror_url}). Navigating...")
                                     await page.goto(mirror_url, wait_until="domcontentloaded", timeout=30000)
                             else:
-                                print("[UNLOCKER] WARNING: No mirror link found.")
+                                logger.warning("[UNLOCKER] WARNING: No mirror link found.")
                         except Exception as me:
-                            print(f"[UNLOCKER] Mirror traversal error: {me}")
+                            logger.error(f"[UNLOCKER] Mirror traversal error: {me}")
 
                     # --- Step 1: Turnstile check (if not skipped) ---
                     wait_btn = matched_unlocker.get("wait_for")
@@ -188,7 +187,7 @@ class LinkUnlocker:
 
                         if bypass_selectors:
                             try:
-                                print(f"[UNLOCKER] Checking if final page/links or action button are already visible (waiting up to 5s)...")
+                                logger.info(f"[UNLOCKER] Checking if final page/links or action button are already visible (waiting up to 5s)...")
                                 start_wait = time.time()
                                 while time.time() - start_wait < 5.0:
                                     found_bypass = False
@@ -196,7 +195,7 @@ class LinkUnlocker:
                                         try:
                                             loc = page.locator(selector).first
                                             if await loc.is_visible() and await loc.is_enabled():
-                                                print(f"[UNLOCKER] Detected '{selector}' is visible and enabled. Skipping Turnstile check.")
+                                                logger.info(f"[UNLOCKER] Detected '{selector}' is visible and enabled. Skipping Turnstile check.")
                                                 already_unlocked = True
                                                 found_bypass = True
                                                 break
@@ -209,10 +208,10 @@ class LinkUnlocker:
                                 pass
                         
                         if already_unlocked:
-                            print("[UNLOCKER] Final links already visible. Skipping Turnstile check.")
+                            logger.info("[UNLOCKER] Final links already visible. Skipping Turnstile check.")
                         else:
                             try:
-                                print("[UNLOCKER] Locating Turnstile/Continuer button via template matching...")
+                                logger.info("[UNLOCKER] Locating Turnstile/Continuer button via template matching...")
                                 solved = False
                                 # Use shorter wait if a fallback button traversal is configured
                                 max_wait = 10 if wait_btn else 25
@@ -230,32 +229,32 @@ class LinkUnlocker:
                                     try:
                                         await page.wait_for_load_state("domcontentloaded", timeout=15000)
                                     except Exception as nav_err:
-                                        print(f"[UNLOCKER] Post-click navigation wait skipped: {nav_err}")
-                                    print("[UNLOCKER] Turnstile passed!")
+                                        logger.info(f"[UNLOCKER] Post-click navigation wait skipped: {nav_err}")
+                                    logger.info("[UNLOCKER] Turnstile passed!")
                                     solved = True
                                 
                                 if not solved:
                                     if wait_btn:
-                                        print("[UNLOCKER] Turnstile not matched (optional fallback). Proceeding to button traversal...")
+                                        logger.info("[UNLOCKER] Turnstile not matched (optional fallback). Proceeding to button traversal...")
                                     else:
                                         raise ValueError(
                                             "Template matching failed to locate the Turnstile/Continuer button"
                                         )
                             except Exception as e:
                                 if not wait_btn:
-                                    print(f"[UNLOCKER] Turnstile step failed: {e}")
+                                    logger.info(f"[UNLOCKER] Turnstile step failed: {e}")
                                     raise e
                                 else:
-                                    print(f"[UNLOCKER] Turnstile step warning (non-critical fallback): {e}")
+                                    logger.error(f"[UNLOCKER] Turnstile step warning (non-critical fallback): {e}")
 
                     # --- Step 2: Configurable Button Traversal ---
                     if wait_btn and click_btn:
-                        print(f"[UNLOCKER] Waiting for unlock button: {wait_btn}")
+                        logger.info(f"[UNLOCKER] Waiting for unlock button: {wait_btn}")
                         try:
                             btn = page.locator(wait_btn)
                             await btn.wait_for(state="visible", timeout=15000)
                             
-                            print(f"[UNLOCKER] Clicking {click_btn}...")
+                            logger.info(f"[UNLOCKER] Clicking {click_btn}...")
                             await page.locator(click_btn).click()
                             
                             wait_res = matched_unlocker.get("wait_result")
@@ -275,28 +274,28 @@ class LinkUnlocker:
                                     final_url = None
 
                                 if final_url:
-                                    print(f"[UNLOCKER] SUCCESS: Link found in input: {final_url}")
+                                    logger.info(f"[UNLOCKER] SUCCESS: Link found in input: {final_url}")
                                     final_links.append(final_url)
                                     await page.close()
                                     break
                         except Exception as ze:
-                            print(f"[UNLOCKER] Button traversal error: {ze}")
+                            logger.error(f"[UNLOCKER] Button traversal error: {ze}")
                             raise ze
 
                     # --- Final extraction (Common for all flows) ---
-                    print(f"[UNLOCKER] Reached final page: {page.url}")
+                    logger.info(f"[UNLOCKER] Reached final page: {page.url}")
                     
                     # Specific wait for final hoster links to load
                     wait_final = matched_unlocker.get("wait_for_final")
                     wait_final_error = None
                     if wait_final:
-                        print(f"[UNLOCKER] Waiting for final hoster links to load: {wait_final}")
+                        logger.info(f"[UNLOCKER] Waiting for final hoster links to load: {wait_final}")
                         try:
                             await page.wait_for_selector(wait_final, timeout=15000)
                             await asyncio.sleep(3) # Extra stability for dynamic elements
                         except Exception as e:
                             wait_final_error = e
-                            print(f"[UNLOCKER] Note: Timeout waiting for specific selectors ({e}). Proceeding with current content.")
+                            logger.info(f"[UNLOCKER] Note: Timeout waiting for specific selectors ({e}). Proceeding with current content.")
 
                     content = await page.content()
                     total_extracted = 0
@@ -305,19 +304,19 @@ class LinkUnlocker:
                     patterns_to_check = extra_patterns if extra_patterns else list(settings.DIRECT_SCAN_PATTERNS)
                     
                     for pattern in patterns_to_check:
-                        print(f"[UNLOCKER] Checking pattern: {pattern}")
+                        logger.info(f"[UNLOCKER] Checking pattern: {pattern}")
                         # Extract the first capture group if the pattern contains capturing groups,
                         # otherwise default to the entire match.
                         matches = (m.group(1) if m.groups() else m.group(0) for m in re.finditer(pattern, content, re.IGNORECASE))
                         found = list(set(val for val in matches if val))
                         if found:
-                            print(f"[UNLOCKER] SUCCESS: {len(found)} link(s) extracted using pattern.")
+                            logger.info(f"[UNLOCKER] SUCCESS: {len(found)} link(s) extracted using pattern.")
                             final_links.extend(found)
                             total_extracted += len(found)
 
                     if total_extracted == 0:
-                        print(f"[UNLOCKER] WARNING: No links extracted from {page.url}")
-                        print(f"[UNLOCKER] Page Title: '{await page.title()}'")
+                        logger.warning(f"[UNLOCKER] WARNING: No links extracted from {page.url}")
+                        logger.info(f"[UNLOCKER] Page Title: '{await page.title()}'")
                         if wait_final_error:
                             raise ValueError(f"Timeout waiting for selector '{wait_final}' and no links extracted")
                         else:
@@ -327,7 +326,7 @@ class LinkUnlocker:
                     break
                         
                 except Exception as e:
-                    print(f"[UNLOCKER] Attempt {attempt} failed: {e}")
+                    logger.info(f"[UNLOCKER] Attempt {attempt} failed: {e}")
                     last_exception = e
                     if attempt == max_attempts:
                         try:
@@ -337,7 +336,7 @@ class LinkUnlocker:
                                 last_exception.screenshot_path = screenshot_path
                                 last_exception.html_path = html_path
                         except Exception as dump_err:
-                            print(f"[UNLOCKER] Failed to save error dump: {dump_err}")
+                            logger.error(f"[UNLOCKER] Failed to save error dump: {dump_err}")
                     try:
                         if 'page' in locals() and page:
                             await page.close()

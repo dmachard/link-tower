@@ -3,6 +3,9 @@ from app.core.config import settings
 from app.debrid.alldebrid import AllDebridClient
 from app.debrid.realdebrid import RealDebridClient
 from app.debrid.bestdebrid import BestDebridClient
+import logging
+
+logger = logging.getLogger(__name__)
 
 class DebridService:
     def __init__(self):
@@ -64,11 +67,11 @@ class DebridService:
                 
                 if is_temporary and attempt < max_retries:
                     delay = attempt * 3 # 3s, 6s delay
-                    print(f"[DEBRID] {client.__class__.__name__} failed to unlock {link}: '{err_msg}'. Retrying in {delay}s (Attempt {attempt}/{max_retries})...")
+                    logger.error(f"[DEBRID] {client.__class__.__name__} failed to unlock {link}: '{err_msg}'. Retrying in {delay}s (Attempt {attempt}/{max_retries})...")
                     await asyncio.sleep(delay)
                 else:
                     last_res = res
-                    print(f"[DEBRID] {client.__class__.__name__} failed to unlock: {err_msg}. Trying next...")
+                    logger.error(f"[DEBRID] {client.__class__.__name__} failed to unlock: {err_msg}. Trying next...")
                     break
 
         return last_res

@@ -7,13 +7,16 @@ from pathlib import Path
 from app.core.config import settings
 from app.services.extraction import extraction_service
 from app.db.database import get_db_ctx
+import logging
+
+logger = logging.getLogger(__name__)
 
 class DownloaderService:
     def __init__(self, download_dir: str = settings.DOWNLOAD_DIR):
         self.download_dir = Path(download_dir)
         try:
             self.download_dir.mkdir(parents=True, exist_ok=True)
-        except:
+        except OSError:
             # Fallback for CI/Read-only environments
             pass
         # Keys are group names (usually filename without .partX.rar)
@@ -196,7 +199,7 @@ class DownloaderService:
             if not rows:
                 return
 
-            print(f"[DOWNLOADER] Found {len(rows)} active downloads in database on startup.")
+            logger.info(f"[DOWNLOADER] Found {len(rows)} active downloads in database on startup.")
             
             for row in rows:
                 group_name = self._get_group_name(row.filename)
@@ -249,7 +252,7 @@ class DownloaderService:
                 fn = os.path.basename(url.split('?')[0]) or "unknown_file"
             await self._save_to_db(url, fn, category, title, year, is_auto, imdb_id, season, episode, resolution, quality, language, v_quality, codec, network, audio, channels, "waiting")
         except Exception as e:
-            print(f"[DOWNLOADER] Error saving initial waiting state to DB: {e}")
+            logger.error(f"[DOWNLOADER] Error saving initial waiting state to DB: {e}")
 
         # Check if we should cancel any currently running lower-quality downloads
         if title or imdb_id:
@@ -291,7 +294,7 @@ class DownloaderService:
                                 row.resolution, row.language, row.v_quality, row.quality, row.audio, row.codec
                             )
                             if current_score > row_score:
-                                print(f"[DOWNLOADER] Cancelling active lower-quality download {row.filename} (score {row_score}) in favor of better version {fn} (score {current_score})")
+                                logger.info(f"[DOWNLOADER] Cancelling active lower-quality download {row.filename} (score {row_score}) in favor of better version {fn} (score {current_score})")
                                 # 1. Set status in DB to cancelled / delete it
                                 await self._delete_from_db(row.url)
                                 
@@ -303,7 +306,7 @@ class DownloaderService:
                                     if row.filename in group["files"]:
                                         group["files"][row.filename]["status"] = "cancelled"
             except Exception as e:
-                print(f"[DOWNLOADER] Error checking/cancelling active lower-quality downloads: {e}")
+                logger.error(f"[DOWNLOADER] Error checking/cancelling active lower-quality downloads: {e}")
 
         async with self.lock:
             return await self._do_download(url, filename, category, title, year, is_auto, imdb_id, season, episode, resolution, quality, language, v_quality, codec, network, audio, channels)
@@ -330,7 +333,7 @@ class DownloaderService:
                                 else:
                                     filename = os.path.basename(url.split("?")[0])
                 except Exception as e:
-                    print(f"[DOWNLOADER] HEAD request failed for {url}: {e}")
+                    logger.error(f"[DOWNLOADER] HEAD request failed for {url}: {e}")
 
         if not filename:
             filename = os.path.basename(url.split("?")[0]) or "unknown_file"
@@ -388,10 +391,8 @@ class DownloaderService:
             else:
                 continue
 
-            print(
-                f"[DOWNLOADER] Skipping download of {filename} (score {current_score}) "
-                f"because a same/better version ({act.filename}) is {reason}."
-            )
+            logger.info(f"[DOWNLOADER] Skipping download of {filename} (score {current_score}) "
+                f"because a same/better version ({act.filename}) is {reason}.")
             await self._delete_from_db(url)
             self._remove_from_active(group_name, filename)
             return True
@@ -443,10 +444,8 @@ class DownloaderService:
             if not lib_path or not lib_path.exists():
                 lib_path = library_service.find_by_metadata(ex.title, ex.year, ex.category)
             if lib_path and lib_path.exists():
-                print(
-                    f"[DOWNLOADER] Content '{title}' already exists in library "
-                    f"with same/better quality ({ex.filename}). skipping."
-                )
+                logger.info(f"[DOWNLOADER] Content '{title}' already exists in library "
+                    f"with same/better quality ({ex.filename}). skipping.")
                 await self._delete_from_db(url)
                 self._remove_from_active(group_name, filename)
                 return True
@@ -459,7 +458,7 @@ class DownloaderService:
         season: str, episode: str, resolution: str, quality: str, language: str,
         v_quality: str, codec: str, network: str, audio: str, channels: str,
     ) -> str:
-        print(f"[DOWNLOADER] Downloading YouTube video {url} using yt-dlp...")
+        logger.info(f"[DOWNLOADER] Downloading YouTube video {url} using yt-dlp...")
         import yt_dlp
 
         def ydl_hook(d):
@@ -513,13 +512,13 @@ class DownloaderService:
             group["downloaded"] = file_size
             group["progress"] = 100.0
 
-            print(f"[DOWNLOADER] YouTube download finished: {filename}")
+            logger.info(f"[DOWNLOADER] YouTube download finished: {filename}")
             return await self._finalize_download(
                 file_path, filename, group_name, category, title, year, is_auto, imdb_id,
                 season, episode, resolution, quality, language, v_quality, codec, network, audio, channels,
             )
         except Exception as e:
-            print(f"[DOWNLOADER] YouTube download failed: {e}")
+            logger.info(f"[DOWNLOADER] YouTube download failed: {e}")
             group["status"] = "error"
             if filename in group["files"]:
                 group["files"][filename]["status"] = "error"
@@ -538,7 +537,7 @@ class DownloaderService:
 
         while attempt < max_retries:
             if group.get("status") == "paused" or group["files"].get(filename, {}).get("status") == "paused":
-                print(f"[DOWNLOADER] Download of {filename} is paused. Skipping start.")
+                logger.info(f"[DOWNLOADER] Download of {filename} is paused. Skipping start.")
                 return None
 
             try:
@@ -555,15 +554,15 @@ class DownloaderService:
                 headers = {}
                 if downloaded_on_disk > 0:
                     headers["Range"] = f"bytes={downloaded_on_disk}-"
-                    print(f"[DOWNLOADER] Attempting to resume {filename} from {downloaded_on_disk} bytes (Attempt {attempt+1})")
+                    logger.info(f"[DOWNLOADER] Attempting to resume {filename} from {downloaded_on_disk} bytes (Attempt {attempt+1})")
                 else:
-                    print(f"[DOWNLOADER] Starting download of {filename} (Attempt {attempt+1})")
+                    logger.info(f"[DOWNLOADER] Starting download of {filename} (Attempt {attempt+1})")
 
                 timeout = aiohttp.ClientTimeout(total=None, connect=30, sock_read=30)
                 async with aiohttp.ClientSession(timeout=timeout) as session:
                     async with session.get(url, headers=headers) as response:
                         if response.status not in [200, 206]:
-                            print(f"[DOWNLOADER] Failed to download {url}: HTTP {response.status}")
+                            logger.error(f"[DOWNLOADER] Failed to download {url}: HTTP {response.status}")
                             attempt += 1
                             if attempt >= max_retries:
                                 await self._update_db_status(url, "error", f"HTTP {response.status}")
@@ -594,23 +593,23 @@ class DownloaderService:
                         )
 
                         if is_paused:
-                            print(f"[DOWNLOADER] Cleanly paused download of {filename}")
+                            logger.info(f"[DOWNLOADER] Cleanly paused download of {filename}")
                             group["status"] = "paused"
                             group["files"][filename]["status"] = "paused"
                             await self._update_db_status(url, "paused")
                             return None
 
                         if is_cancelled:
-                            print(f"[DOWNLOADER] Cancelled download of {filename} (superseded by better version)")
+                            logger.info(f"[DOWNLOADER] Cancelled download of {filename} (superseded by better version)")
                             try:
                                 if file_path.exists():
                                     file_path.unlink()
                             except Exception as e:
-                                print(f"[DOWNLOADER] Error deleting cancelled file: {e}")
+                                logger.error(f"[DOWNLOADER] Error deleting cancelled file: {e}")
                             self._remove_from_active(group_name, filename)
                             return None
 
-                        print(f"[DOWNLOADER] Finished download of {filename}")
+                        logger.info(f"[DOWNLOADER] Finished download of {filename}")
                         group["files"][filename]["progress"] = 100
                         group["files"][filename]["status"] = "done"
                         await self._delete_from_db(url)
@@ -620,7 +619,7 @@ class DownloaderService:
                         )
 
             except (aiohttp.ClientPayloadError, aiohttp.ClientConnectorError, asyncio.TimeoutError) as e:
-                print(f"[DOWNLOADER] Connection error during {filename} (attempt {attempt+1}): {e}")
+                logger.error(f"[DOWNLOADER] Connection error during {filename} (attempt {attempt+1}): {e}")
                 attempt += 1
                 if attempt >= max_retries:
                     msg = f"Download failed after {max_retries} attempts: {e}"
@@ -630,7 +629,7 @@ class DownloaderService:
                     return None
                 await asyncio.sleep(retry_delay * attempt)
             except Exception as e:
-                print(f"[DOWNLOADER] Unexpected exception during download of {url}: {e}")
+                logger.error(f"[DOWNLOADER] Unexpected exception during download of {url}: {e}")
                 group["status"] = "error"
                 group["error"] = str(e)
                 await self._update_db_status(url, "error", str(e))
@@ -682,7 +681,7 @@ class DownloaderService:
         if file_path.exists():
             on_disk_size = file_path.stat().st_size
             if is_youtube or (total_size > 0 and on_disk_size == total_size):
-                print(f"[DOWNLOADER] {filename} already exists and is complete in download directory. Skipping.")
+                logger.info(f"[DOWNLOADER] {filename} already exists and is complete in download directory. Skipping.")
                 exists_complete = True
                 await self._delete_from_db(url)
 
@@ -692,7 +691,7 @@ class DownloaderService:
             if lib_path and lib_path.exists():
                 on_disk_size = lib_path.stat().st_size
                 if is_youtube or (total_size > 0 and on_disk_size == total_size):
-                    print(f"[DOWNLOADER] {filename} found in library ({lib_path}). Skipping download.")
+                    logger.info(f"[DOWNLOADER] {filename} found in library ({lib_path}). Skipping download.")
                     exists_complete = True
                     await self._delete_from_db(url)
 
@@ -798,7 +797,7 @@ class DownloaderService:
                     )
                 await session.commit()
         except Exception as e:
-            print(f"[DOWNLOADER] Error saving history for {filename}: {e}")
+            logger.error(f"[DOWNLOADER] Error saving history for {filename}: {e}")
 
     async def _find_old_library_filenames(self, category: str, title: str, year: int, imdb_id: str) -> list[str]:
         from app.db.models import DownloadHistory
@@ -825,7 +824,7 @@ class DownloaderService:
                     if normalize_title(parser_service.parse_filename(ex.title).get("title", ex.title)) == target_norm
                 ]
         except Exception as e:
-            print(f"[DOWNLOADER] Error fetching old versions: {e}")
+            logger.error(f"[DOWNLOADER] Error fetching old versions: {e}")
             return []
 
     async def _finalize_download(self, file_path: Path, filename: str, group_name: str, category: str, title: str, year: int, is_auto: bool = False, imdb_id: str = None, season: str = None, episode: str = None, resolution: str = None, quality: str = None, language: str = None, v_quality: str = None, codec: str = None, network: str = None, audio: str = None, channels: str = None) -> str:
@@ -868,7 +867,7 @@ class DownloaderService:
                 if missing_parts:
                     group["status"] = "error"
                     group["error"] = f"Missing part(s): {', '.join(f'part{p}' for p in missing_parts)}"
-                    print(f"[DOWNLOADER] Group {group_name} marked as error because of missing parts: {missing_parts}")
+                    logger.error(f"[DOWNLOADER] Group {group_name} marked as error because of missing parts: {missing_parts}")
             return str(file_path)
 
         if group["status"] != "error":

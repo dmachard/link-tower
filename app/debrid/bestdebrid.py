@@ -2,6 +2,9 @@ import aiohttp
 import asyncio
 from typing import List, Dict, Any
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class BestDebridClient:
     def __init__(self, apikey: str = settings.BESTDEBRID_API_KEY):
@@ -47,9 +50,9 @@ class BestDebridClient:
                                 "message": "BestDebrid (Check not supported)"
                             }
                     else:
-                        print(f"[BESTDEBRID] Error fetching hosts: {response.status}")
+                        logger.error(f"[BESTDEBRID] Error fetching hosts: {response.status}")
         except Exception as e:
-            print(f"[BESTDEBRID] Error checking links: {e}")
+            logger.error(f"[BESTDEBRID] Error checking links: {e}")
 
         return results
 

@@ -4,6 +4,9 @@ import html
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class TMDbService:
     def __init__(self):
@@ -20,7 +23,7 @@ class TMDbService:
             try:
                 self.poster_dir = Path("./data/posters")
                 self.poster_dir.mkdir(parents=True, exist_ok=True)
-            except:
+            except OSError:
                 pass
 
     async def fetch_metadata(self, title: str, year: Optional[int] = None, media_type: Optional[str] = "movie", language: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -50,7 +53,7 @@ class TMDbService:
                 search_lang = f"{search_lang}-{search_lang.upper()}"
 
         try:
-            print(f"[TMDB] Searching for '{title}' ({year}) in {search_lang}...")
+            logger.info(f"[TMDB] Searching for '{title}' ({year}) in {search_lang}...")
             async with httpx.AsyncClient(timeout=10.0) as client:
                 # 1. Search for the media
                 search_params = {
@@ -67,7 +70,7 @@ class TMDbService:
                 search_data = r.json()
                 
                 if not search_data.get("results"):
-                    print(f"[TMDB] No results found with year filter for '{title}'.")
+                    logger.info(f"[TMDB] No results found with year filter for '{title}'.")
                     # Try general search if year matching failed
                     if year:
                         del search_params["year" if media_type == "movie" else "first_air_date_year"]
@@ -78,7 +81,7 @@ class TMDbService:
                     # Fallback: try the other media type if we found nothing
                     alt_media_type = "tv" if media_type == "movie" else "movie"
                     alt_endpoint = "search/movie" if alt_media_type == "movie" else "search/tv"
-                    print(f"[TMDB] No results as {media_type}, trying as {alt_media_type} for '{title}'...")
+                    logger.info(f"[TMDB] No results as {media_type}, trying as {alt_media_type} for '{title}'...")
                     
                     alt_params = {
                         "api_key": self.api_key,
@@ -101,10 +104,10 @@ class TMDbService:
                         media_type = alt_media_type # Update media_type for subsequent calls
 
                 if not search_data.get("results"):
-                    print(f"[TMDB] No results found at all for '{title}'.")
+                    logger.info(f"[TMDB] No results found at all for '{title}'.")
                     return None
                 
-                print(f"[TMDB] Found {len(search_data['results'])} results for '{title}'.")
+                logger.info(f"[TMDB] Found {len(search_data['results'])} results for '{title}'.")
 
                 # Take the best match based on year if available
                 best_match = None
@@ -126,7 +129,7 @@ class TMDbService:
 
                         candidates.sort(key=sort_key_year, reverse=True)
                         best_match = candidates[0]
-                        print(f"[TMDB] Selected best candidate among {len(candidates)} year matches: '{best_match.get('title') or best_match.get('name')}'")
+                        logger.info(f"[TMDB] Selected best candidate among {len(candidates)} year matches: '{best_match.get('title') or best_match.get('name')}'")
                 
                 if not best_match and search_data["results"]:
                     # If no year or no year match, sort all results by exact title match then popularity
@@ -140,7 +143,7 @@ class TMDbService:
                     results = search_data["results"]
                     results.sort(key=sort_key_general, reverse=True)
                     best_match = results[0]
-                    print(f"[TMDB] Selected best candidate by name/popularity: '{best_match.get('title') or best_match.get('name')}'")
+                    logger.info(f"[TMDB] Selected best candidate by name/popularity: '{best_match.get('title') or best_match.get('name')}'")
                 
                 tmdb_id = best_match["id"]
 
@@ -155,8 +158,8 @@ class TMDbService:
                 r.raise_for_status()
                 details = r.json()
                 
-                print(f"[TMDB] Found details for '{details.get('title') or details.get('name')}' (ID: {details.get('imdb_id') or details.get('external_ids', {}).get('imdb_id')})")
-                print(f"[TMDB] Poster path: {details.get('poster_path')}")
+                logger.info(f"[TMDB] Found details for '{details.get('title') or details.get('name')}' (ID: {details.get('imdb_id') or details.get('external_ids', {}).get('imdb_id')})")
+                logger.info(f"[TMDB] Poster path: {details.get('poster_path')}")
 
                 imdb_id = details.get("external_ids", {}).get("imdb_id")
                 
@@ -197,7 +200,7 @@ class TMDbService:
                 }
 
         except Exception as e:
-            print(f"[TMDB] Error fetching metadata for '{title}': {e}")
+            logger.error(f"[TMDB] Error fetching metadata for '{title}': {e}")
             return None
 
     async def fetch_metadata_by_tmdb_id(self, tmdb_id: int, media_type: str = "movie", language: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -212,7 +215,7 @@ class TMDbService:
             search_lang = f"{search_lang}-{search_lang.upper()}"
 
         try:
-            print(f"[TMDB] Fetching details for tmdb_id '{tmdb_id}' ({media_type}) in {search_lang}...")
+            logger.info(f"[TMDB] Fetching details for tmdb_id '{tmdb_id}' ({media_type}) in {search_lang}...")
             async with httpx.AsyncClient(timeout=10.0) as client:
                 detail_params = {
                     "api_key": self.api_key,
@@ -259,7 +262,7 @@ class TMDbService:
                 }
 
         except Exception as e:
-            print(f"[TMDB] Error fetching details for tmdb_id '{tmdb_id}': {e}")
+            logger.error(f"[TMDB] Error fetching details for tmdb_id '{tmdb_id}': {e}")
             return None
 
     async def fetch_metadata_by_imdb_id(self, imdb_id: str, title: Optional[str] = None, year: Optional[int] = None, language: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -272,7 +275,7 @@ class TMDbService:
 
         try:
             if imdb_id:
-                print(f"[TMDB] Finding metadata for IMDB ID '{imdb_id}'...")
+                logger.info(f"[TMDB] Finding metadata for IMDB ID '{imdb_id}'...")
                 async with httpx.AsyncClient(timeout=10.0) as client:
                     params = {
                         "api_key": self.api_key,
@@ -298,12 +301,12 @@ class TMDbService:
 
             # Fallback to title search if ID failed or not provided
             if title:
-                print(f"[TMDB] IMDB ID lookup failed, falling back to title search for '{title}'...")
+                logger.info(f"[TMDB] IMDB ID lookup failed, falling back to title search for '{title}'...")
                 return await self.fetch_metadata(title=title, year=year, language=language)
 
             return None
         except Exception as e:
-            print(f"[TMDB] Error finding metadata by IMDB ID '{imdb_id}': {e}")
+            logger.error(f"[TMDB] Error finding metadata by IMDB ID '{imdb_id}': {e}")
             return None
 
     async def download_poster(self, imdb_id: str, poster_url: str) -> Optional[str]:
@@ -318,11 +321,11 @@ class TMDbService:
         local_url = f"posters/{filename}"
 
         if local_path.exists() and local_path.stat().st_size > 0:
-            print(f"[TMDB] Poster already exists at {local_path}, skipping download.")
+            logger.info(f"[TMDB] Poster already exists at {local_path}, skipping download.")
             return local_url
 
         try:
-            print(f"[TMDB] Downloading poster: {poster_url}")
+            logger.info(f"[TMDB] Downloading poster: {poster_url}")
             async with httpx.AsyncClient(timeout=20.0) as client:
                 response = await client.get(poster_url)
                 response.raise_for_status()
@@ -330,7 +333,7 @@ class TMDbService:
                     f.write(response.content)
                 return local_url
         except Exception as e:
-            print(f"[TMDB] Failed to download poster for {imdb_id}: {e}")
+            logger.error(f"[TMDB] Failed to download poster for {imdb_id}: {e}")
             return None
 
 # Singleton instance

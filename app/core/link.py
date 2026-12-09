@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.models import DownloadLink
 from app.core.hoster import Hoster
 from app.core.utils import format_size
+import logging
+
+logger = logging.getLogger(__name__)
 
 _RECHECK_MIN_AGE = timedelta(hours=24)
 _RECHECK_MAX_PER_BATCH = 20
@@ -97,9 +100,9 @@ async def _reverify_old_links_bg(urls: List[str], session: AsyncSession = None):
             update_alive_status=False,
         )
         if alive_urls or dead_urls:
-            print(f"[LINK] Rechecked old link(s): {len(alive_urls)} alive, {len(dead_urls)} dead.")
+            logger.info(f"[LINK] Rechecked old link(s): {len(alive_urls)} alive, {len(dead_urls)} dead.")
     except Exception as e:
-        print(f"[LINK] Old-link recheck error: {e}")
+        logger.error(f"[LINK] Old-link recheck error: {e}")
 
 
 async def schedule_old_links_recheck(session: AsyncSession, added_links: List[DownloadLink]):
@@ -134,12 +137,12 @@ async def schedule_old_links_recheck(session: AsyncSession, added_links: List[Do
         res = await session.execute(stmt)
         old_urls = [u for u in res.scalars().all() if isinstance(u, str)]
         if old_urls:
-            print(f"[LINK] Rechecking {len(old_urls)} old link(s) sequentially...")
+            logger.info(f"[LINK] Rechecking {len(old_urls)} old link(s) sequentially...")
             # Release any SQLite write lock held by the caller before slow network/browser checks
             await session.commit()
             await _reverify_old_links_bg(old_urls)
     except Exception as e:
-        print(f"[LINK] Schedule old-link recheck error: {e}")
+        logger.error(f"[LINK] Schedule old-link recheck error: {e}")
 
 class LinkManager:
     def __init__(self):
@@ -197,7 +200,7 @@ class LinkManager:
         # We flush current changes to make sure the SELECT can see them if they were just added
         try:
             await session.flush()
-        except:
+        except Exception:
             await session.rollback()
             raise
 
@@ -217,14 +220,14 @@ class LinkManager:
             new_links = raw_links
         
         if not new_links:
-            print(f"[LINK] No new links for {source_name} in this batch.")
+            logger.info(f"[LINK] No new links for {source_name} in this batch.")
             return []
 
         # Release any read/write transaction before slow hoster network/browser checks
         # so SQLite never holds a stale snapshot across hoster I/O (avoids instant SQLITE_BUSY on write upgrade).
         await session.commit()
 
-        print(f"[LINK] Verifying {len(new_links)} {'(forced)' if force else 'new'} links via hoster...")
+        logger.info(f"[LINK] Verifying {len(new_links)} {'(forced)' if force else 'new'} links via hoster...")
         hv_results = await self.hoster.check_links(new_links)
         
         added_links = []
@@ -266,7 +269,7 @@ class LinkManager:
                             ))
                         await session.flush()
                 except Exception as e:
-                    print(f"[LINK] Failed to record hoster error for {link}: {e}")
+                    logger.error(f"[LINK] Failed to record hoster error for {link}: {e}")
             else:
                 try:
                     from app.db.models import ScrapedURL
@@ -339,16 +342,16 @@ class LinkManager:
                         
                         # Flush immediately so any IntegrityError is raised inside the savepoint block
                         await session.flush()
-                        print(f"[LINK] Added/Updated link: {final_filename or link}")
+                        logger.info(f"[LINK] Added/Updated link: {final_filename or link}")
                     inserted = True
                     break
                 except sqlalchemy.exc.IntegrityError:
-                    print(f"[LINK] Race condition inserting {link}, skipped.")
+                    logger.info(f"[LINK] Race condition inserting {link}, skipped.")
                     inserted = True
                     break
                 except sqlalchemy.exc.OperationalError as oe:
                     if "locked" in str(oe).lower() and attempt < 4:
-                        print(f"[LINK] Database locked while inserting {link}, retrying in {(attempt + 1) * 0.5}s...")
+                        logger.info(f"[LINK] Database locked while inserting {link}, retrying in {(attempt + 1) * 0.5}s...")
                         await session.rollback()
                         await asyncio.sleep((attempt + 1) * 0.5)
                     else:

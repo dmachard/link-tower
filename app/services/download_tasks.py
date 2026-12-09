@@ -14,6 +14,9 @@ from app.db.models import DownloadHistory, DownloadLink, MediaMetadata, ScrapedU
 from app.debrid.debrid import debrid_service
 from app.services.downloader import downloader_service
 from app.services.parser_service import parser_service
+import logging
+
+logger = logging.getLogger(__name__)
 
 _ARCHIVE_EXTENSIONS = (".rar", ".zip", ".7z")
 
@@ -56,7 +59,7 @@ async def _record_debrid_error(orig_url: str, error_val: object) -> None:
     else:
         err_msg = str(error_val)
     err_msg = err_msg.strip() or "Debrid unlock failed"
-    print(f"[API] Failed to unlock {orig_url}: {err_msg}")
+    logger.error(f"[API] Failed to unlock {orig_url}: {err_msg}")
 
     try:
         async with AsyncSessionLocal() as session:
@@ -71,11 +74,11 @@ async def _record_debrid_error(orig_url: str, error_val: object) -> None:
                 session.add(ScrapedURL(url=orig_url, source_name="Debrid", status=status))
             await session.commit()
     except Exception as e:
-        print(f"[API] Error saving debrid error: {e}")
+        logger.error(f"[API] Error saving debrid error: {e}")
 
 
 async def _unlock_and_deduplicate(urls: List[str]) -> List[Tuple[str, str, str]]:
-    print(f"[API] Unlocking {len(urls)} links in parallel...")
+    logger.info(f"[API] Unlocking {len(urls)} links in parallel...")
 
     async def unlock_one(url: str) -> dict:
         if "youtube.com/" in url or "youtu.be/" in url:
@@ -111,7 +114,7 @@ async def _unlock_and_deduplicate(urls: List[str]) -> List[Tuple[str, str, str]]
             part_str,
         )
         if mirror_key in seen_mirrors:
-            print(f"[API] Skipping duplicate mirror link in batch: {filename}")
+            logger.info(f"[API] Skipping duplicate mirror link in batch: {filename}")
             continue
 
         seen_mirrors.add(mirror_key)
@@ -228,7 +231,7 @@ async def _find_existing_versions(session, meta: dict) -> list:
             if _matches_media(active_parsed, active_group, target_norm, target_year, category, target_season, target_episode):
                 existing.append(_candidate_from_parsed(active_parsed))
     except Exception as e:
-        print(f"[API] Error checking active downloads: {e}")
+        logger.error(f"[API] Error checking active downloads: {e}")
 
     return existing
 
@@ -255,9 +258,9 @@ async def _should_auto_download(session, meta: dict) -> bool:
                 ex.codec,
             )
             if ex_score >= new_score:
-                print(f"[API] Skipping auto-download for {title}: Already have same or better quality.")
+                logger.info(f"[API] Skipping auto-download for {title}: Already have same or better quality.")
                 return False
-        print(f"[API] Upgrade detected for {title}: {meta.get('resolution')} is better than existing.")
+        logger.info(f"[API] Upgrade detected for {title}: {meta.get('resolution')} is better than existing.")
 
     if settings.AUTO_DOWNLOAD_MAX_SIZE_BYTES:
         link_size_bytes = meta.get("size_bytes")
@@ -267,15 +270,13 @@ async def _should_auto_download(session, meta: dict) -> bool:
             except Exception:
                 link_size_bytes = 0
         if link_size_bytes and link_size_bytes > settings.AUTO_DOWNLOAD_MAX_SIZE_BYTES:
-            print(
-                f"[API] Skipping auto-download for {title}: "
-                f"Size {meta.get('size')} exceeds the limit of {settings.AUTO_DOWNLOAD_LOWER_THAN}."
-            )
+            logger.info(f"[API] Skipping auto-download for {title}: "
+                f"Size {meta.get('size')} exceeds the limit of {settings.AUTO_DOWNLOAD_LOWER_THAN}.")
             return False
 
     if not settings.AUTO_DOWNLOAD_SERIES_PACKS and meta.get("category") == "series":
         if meta.get("season") and not meta.get("episode"):
-            print(f"[API] Skipping auto-download for {title}: Series packs are disabled in settings.")
+            logger.info(f"[API] Skipping auto-download for {title}: Series packs are disabled in settings.")
             return False
 
     return True
@@ -303,7 +304,7 @@ async def run_download_task(urls: List[str], is_auto: bool = False):
         return
 
     downloader_service.pre_register_files([(d[1], d[2]) for d in filtered_downloads])
-    print(f"[API] Starting {len(filtered_downloads)} downloads concurrently...")
+    logger.info(f"[API] Starting {len(filtered_downloads)} downloads concurrently...")
 
     sem = asyncio.Semaphore(1)
 

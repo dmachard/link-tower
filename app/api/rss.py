@@ -152,7 +152,7 @@ async def _generate_rss_xml(
             try:
                 dt = datetime.fromisoformat(last_updated_str)
                 pub_date = dt.strftime("%a, %d %b %Y %H:%M:%S GMT")
-            except:
+            except (ValueError, TypeError):
                 pub_date = datetime.utcnow().strftime("%a, %d %b %Y %H:%M:%S GMT")
         else:
             pub_date = datetime.utcnow().strftime("%a, %d %b %Y %H:%M:%S GMT")

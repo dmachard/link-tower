@@ -20,6 +20,9 @@ from app.db.models import ScrapedURL
 from app.db.database import get_db_ctx
 from app.services.unlocker import LinkUnlocker
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class Scraper:
     def __init__(self, config: dict):
@@ -128,9 +131,9 @@ class Scraper:
             final_list = to_process
 
         if skipped_count > 0:
-            print(f"[{self.name}] [{step_name}] {len(final_list)} new URL(s) to visit ({skipped_count} skipped by scrape_once/cooldown)")
+            logger.info(f"[{self.name}] [{step_name}] {len(final_list)} new URL(s) to visit ({skipped_count} skipped by scrape_once/cooldown)")
         elif step_idx > 0: # Only print for non-root steps to avoid noise
-            print(f"[{self.name}] [{step_name}] Processing {len(final_list)} URL(s)")
+            logger.info(f"[{self.name}] [{step_name}] Processing {len(final_list)} URL(s)")
 
         # 3. Process the remaining URLs
         for item in final_list:
@@ -143,7 +146,7 @@ class Scraper:
                 parsed_url = urlparse(url)
                 url_slug = parsed_url.path.split('/')[-1] or (parsed_url.path.split('/')[-2] if '/' in parsed_url.path else "")
                 if any(re.search(rf'[\.\-\_]{re.escape(res)}[\.\-\_]', url_slug, re.I) or re.search(rf'{re.escape(res)}\b', url_slug, re.I) for res in ignore_resolutions):
-                    print(f"[{self.name}] [{step_name}] ⏭ Skipping URL (Resolution ignored in slug): {url}")
+                    logger.info(f"[{self.name}] [{step_name}] ⏭ Skipping URL (Resolution ignored in slug): {url}")
                     continue
 
             # Global ignore qualities check in URL
@@ -152,7 +155,7 @@ class Scraper:
                 parsed_url = urlparse(url)
                 url_slug = parsed_url.path.split('/')[-1] or (parsed_url.path.split('/')[-2] if '/' in parsed_url.path else "")
                 if any(re.search(rf'[\.\-\_]{re.escape(q)}[\.\-\_]', url_slug, re.I) or re.search(rf'{re.escape(q)}\b', url_slug, re.I) for q in ignore_qualities):
-                    print(f"[{self.name}] [{step_name}] ⏭ Skipping URL (Quality ignored in slug): {url}")
+                    logger.info(f"[{self.name}] [{step_name}] ⏭ Skipping URL (Quality ignored in slug): {url}")
                     continue
 
             try:
@@ -204,7 +207,7 @@ class Scraper:
 
             except Exception as e:
                 err_msg = str(e).strip() or type(e).__name__
-                print(f"[{self.name}] [{step_name}] URL error ({url}): {err_msg}")
+                logger.error(f"[{self.name}] [{step_name}] URL error ({url}): {err_msg}")
                 screenshot_path = getattr(e, "screenshot_path", None)
                 html_path = getattr(e, "html_path", None)
                 kwargs = {}
@@ -239,10 +242,10 @@ class Scraper:
                     target = 1.0
             if elapsed < target:
                 sleep_time = target - elapsed
-                print(f"[{self.name}] [{step_name}] Waiting {sleep_time:.2f}s before request (item_delay: {delay}, target: {target:.2f}s)")
+                logger.info(f"[{self.name}] [{step_name}] Waiting {sleep_time:.2f}s before request (item_delay: {delay}, target: {target:.2f}s)")
                 await asyncio.sleep(sleep_time)
             if elapsed >= target and step.get("item_delay"):
-                print(f"[{self.name}] [{step_name}] No delay needed (elapsed: {elapsed:.2f}s >= target: {target:.2f}s, item_delay: {delay})")
+                logger.info(f"[{self.name}] [{step_name}] No delay needed (elapsed: {elapsed:.2f}s >= target: {target:.2f}s, item_delay: {delay})")
 
         self._last_request_time = time.time()
         headers = {**self.headers, **step.get("headers", {})}
@@ -251,12 +254,12 @@ class Scraper:
             content = await self._fetch_with_browser(url, step, context, headers)
         else:
             try:
-                print(f"[{self.name}] [{step_name}] Fetching URL: {url}")
+                logger.info(f"[{self.name}] [{step_name}] Fetching URL: {url}")
                 resp = await client.get(url, headers=headers)
                 resp.raise_for_status()
                 content = resp.text
             except Exception as e:
-                print(f"[{self.name}] [{step_name}] Error: {e}")
+                logger.error(f"[{self.name}] [{step_name}] Error: {e}")
                 try:
                     if 'resp' in locals() and resp is not None:
                         os.makedirs("data/error_dumps", exist_ok=True)
@@ -269,7 +272,7 @@ class Scraper:
                             f.write(resp.text)
                         e.html_path = html_rel
                 except Exception as dump_err:
-                    print(f"[{self.name}] Failed to save HTTP response error dump: {dump_err}")
+                    logger.error(f"[{self.name}] Failed to save HTTP response error dump: {dump_err}")
                 raise e
 
         if content and step.get("debug"):
@@ -314,10 +317,10 @@ class Scraper:
 
         if results: 
             url_info = f" from {url}" if url else ""
-            print(f"[{self.name}] [{step.get('name') or 'step'}]{page_info} Processing {len(results)} item(s){url_info}")
+            logger.info(f"[{self.name}] [{step.get('name') or 'step'}]{page_info} Processing {len(results)} item(s){url_info}")
             for i, r in enumerate(results):
                 r_str = str(r).replace('\n', ' ').replace('\r', '')
-                print(f"  -> Item {i+1}: {r_str[:250]}{'...' if len(r_str) > 250 else ''}")
+                logger.info(f"  -> Item {i+1}: {r_str[:250]}{'...' if len(r_str) > 250 else ''}")
         return results, page_info
 
     async def _handle_item(self, client, item, step, context, step_idx, url, page_info):
@@ -365,7 +368,7 @@ class Scraper:
             async with get_db_ctx() as session:
                 stmt = select(ScrapedURL).where(ScrapedURL.url == db_url)
                 if (await session.execute(stmt)).scalar_one_or_none():
-                    print(f"[{self.name}] [{step_name}] Skipping item (already in database): {db_url}")
+                    logger.info(f"[{self.name}] [{step_name}] Skipping item (already in database): {db_url}")
                     return
         
         # 1. Filter
@@ -375,7 +378,7 @@ class Scraper:
             for res in ignore:
                 if re.search(rf'\b{re.escape(res)}\b', target, re.I):
                     display = item_data.get("title") or item_data.get("name") or item_data.get("url") or (text[:100] + "...")
-                    print(f"[{self.name}] [{step_name}] Item ignored (Resolution: {res}): {display}")
+                    logger.info(f"[{self.name}] [{step_name}] Item ignored (Resolution: {res}): {display}")
                     return
 
         ignore_q = list(set(settings.IGNORE_QUALITIES + self.global_ignore_qualities + step.get("ignore_qualities", [])))
@@ -384,14 +387,14 @@ class Scraper:
             for q in ignore_q:
                 if re.search(rf'\b{re.escape(q)}\b', target, re.I) or (item_data.get("quality") and item_data.get("quality").lower() == q.lower()):
                     display = item_data.get("title") or item_data.get("name") or item_data.get("url") or (text[:100] + "...")
-                    print(f"[{self.name}] [{step_name}] Item ignored (Quality: {q}): {display}")
+                    logger.info(f"[{self.name}] [{step_name}] Item ignored (Quality: {q}): {display}")
                     return
 
         current_tags = []
         if step.get("required_keywords"):
             tags = self._matches_keywords(text, step["required_keywords"], step.get("excluded_keywords", []))
             if tags is None:
-                print(f"[{self.name}] [{step_name}] Item skipped (Keywords not matched) {step['required_keywords']}")
+                logger.info(f"[{self.name}] [{step_name}] Item skipped (Keywords not matched) {step['required_keywords']}")
                 return
             current_tags.extend(tags)
 
@@ -414,7 +417,7 @@ class Scraper:
         if step.get("ignore_patterns"):
             raw = [l for l in raw if not any(re.search(p, l) for p in step["ignore_patterns"])]
 
-        print(f"[{self.name}] [{step_name}] Extracted links: {raw} for title: {item_data.get('title')}")
+        logger.info(f"[{self.name}] [{step_name}] Extracted links: {raw} for title: {item_data.get('title')}")
 
         # Unlock
         final = []
@@ -428,7 +431,7 @@ class Scraper:
                             (global_upats and any(re.search(p, h) for p in global_upats)) or \
                             step.get("unlock_links")
             if is_unlockable:
-                print(f"[{self.name}] [{step_name}] is_unlockable: {is_unlockable} for {h}")
+                logger.info(f"[{self.name}] [{step_name}] is_unlockable: {is_unlockable} for {h}")
                 # OPTIMIZATION: Check if this intermediate link was already scraped/unlocked
                 db_url = item_data.get("scraped_url") or h
                 already_unlocked = False
@@ -438,7 +441,7 @@ class Scraper:
                         already_unlocked = True
                 
                 if already_unlocked:
-                    print(f"[{self.name}] [{step_name}] Skipping unlock (already in database): {db_url}")
+                    logger.info(f"[{self.name}] [{step_name}] Skipping unlock (already in database): {db_url}")
                     continue
 
 
@@ -450,7 +453,7 @@ class Scraper:
                         await self._record_scraped(db_url)
                 except Exception as e:
                     err_msg = str(e).strip() or type(e).__name__
-                    print(f"[{self.name}] [{step_name}] Unlock failed for {h}: {err_msg}")
+                    logger.error(f"[{self.name}] [{step_name}] Unlock failed for {h}: {err_msg}")
                     screenshot_path = getattr(e, "screenshot_path", None)
                     html_path = getattr(e, "html_path", None)
                     kwargs = {}
@@ -494,7 +497,7 @@ class Scraper:
                             poster_url = new_ctx[pn]["image"]
                             break
                 
-                print(f"[{self.name}] [{step_name}] Found {len(valid)} link(s)")
+                logger.info(f"[{self.name}] [{step_name}] Found {len(valid)} link(s)")
                 acc = list(set(context.get("__accumulated_tags__", []) + current_tags))
                 yield {
                     "links": list(set(valid)), 
@@ -513,7 +516,7 @@ class Scraper:
                 if item_scraped_url:
                     await self._record_scraped(item_scraped_url)
             elif is_last:
-                print(f"[{self.name}] [{step_name}] No matching links found.")
+                logger.info(f"[{self.name}] [{step_name}] No matching links found.")
 
         new_ctx["__accumulated_tags__"] = list(set(context.get("__accumulated_tags__", []) + current_tags))
         if (not is_last and step.get("follow_links") is not False) or step.get("follow_links") is True:
@@ -529,7 +532,7 @@ class Scraper:
         from playwright.async_api import async_playwright
         from app.services.browser_manager import browser_manager
         step_name = step.get("name", "browser")
-        print(f"[{self.name}] [{step_name}] Open page by browser: {url}")
+        logger.info(f"[{self.name}] [{step_name}] Open page by browser: {url}")
         
         max_retries = step.get("retries", 3)
         for attempt in range(max_retries):
@@ -562,10 +565,10 @@ class Scraper:
                     return await page.content()
                 except Exception as e:
                     if attempt < max_retries - 1:
-                        print(f"[{self.name}] [{step_name}] Browser error (attempt {attempt+1}/{max_retries}): {e}. Retrying in 5s...")
+                        logger.error(f"[{self.name}] [{step_name}] Browser error (attempt {attempt+1}/{max_retries}): {e}. Retrying in 5s...")
                         await asyncio.sleep(5)
                     else:
-                        print(f"[{self.name}] [{step_name}] Browser error: {e}")
+                        logger.error(f"[{self.name}] [{step_name}] Browser error: {e}")
                         try:
                             if 'page' in locals() and page:
                                 from app.core.utils import save_error_dump
@@ -573,7 +576,7 @@ class Scraper:
                                 e.screenshot_path = screenshot_path
                                 e.html_path = html_path
                         except Exception as dump_err:
-                            print(f"[{self.name}] Failed to save error dump: {dump_err}")
+                            logger.error(f"[{self.name}] Failed to save error dump: {dump_err}")
                         raise e
                 finally:
                     try: await page.close()
@@ -684,7 +687,7 @@ class Scraper:
         return any(re.search(p, link) for p in patterns) if link and patterns else False
 
     async def _record_scraped(self, url: str, status: str = "success", screenshot_path: str = None, html_path: str = None):
-        print(f"[{self.name}] [DB] Recording URL in database: {url} (status: {status})")
+        logger.info(f"[{self.name}] [DB] Recording URL in database: {url} (status: {status})")
         async with get_db_ctx() as session:
             stmt = select(ScrapedURL).where(ScrapedURL.url == url)
             res = await session.execute(stmt)

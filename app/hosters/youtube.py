@@ -1,5 +1,8 @@
 import asyncio
 from typing import Dict, Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 class YoutubeService:
     """
@@ -9,7 +12,7 @@ class YoutubeService:
     async def check(url: str, session: Any = None) -> Dict[str, Any]:
         try:
             import yt_dlp
-            print(f"[YOUTUBE] Verifying link: {url}")
+            logger.info(f"[YOUTUBE] Verifying link: {url}")
             
             # Options to just extract title/info without downloading
             ydl_opts = {
@@ -39,5 +42,5 @@ class YoutubeService:
             
             return {"status": "unknown", "host": "youtube.com"}
         except Exception as e:
-            print(f"[YOUTUBE] Verification failed for {url}: {e}")
+            logger.error(f"[YOUTUBE] Verification failed for {url}: {e}")
             return {"status": "error", "host": "youtube.com", "error": str(e)}

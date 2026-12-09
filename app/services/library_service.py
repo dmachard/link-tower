@@ -3,6 +3,9 @@ import shutil
 import re
 from pathlib import Path
 from app.core.config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 class LibraryService:
     def __init__(self):
@@ -37,17 +40,17 @@ class LibraryService:
         try:
             download_path = Path(settings.DOWNLOAD_DIR) / item.name
             if download_path.exists() or download_path.is_symlink():
-                print(f"[LIBRARY] Deleting corresponding download item: {download_path.name}")
+                logger.info(f"[LIBRARY] Deleting corresponding download item: {download_path.name}")
                 download_path.unlink()
         except Exception as e:
-            print(f"[LIBRARY] Error deleting download item {item.name}: {e}")
+            logger.error(f"[LIBRARY] Error deleting download item {item.name}: {e}")
             
         # 2. Delete from library
         try:
-            print(f"[LIBRARY] Deleting library item: {item.name}")
+            logger.info(f"[LIBRARY] Deleting library item: {item.name}")
             item.unlink()
         except Exception as e:
-            print(f"[LIBRARY] Error deleting library item {item.name}: {e}")
+            logger.error(f"[LIBRARY] Error deleting library item {item.name}: {e}")
 
     def organize_file(self, file_path: str, category: str = "movie", title: str = None, year: int = None, season: str = None, episode: str = None, old_filenames: list = None) -> bool:
         """
@@ -61,7 +64,7 @@ class LibraryService:
         try:
             src = Path(file_path)
             if not src.exists():
-                print(f"[LIBRARY] Error: Source file {file_path} does not exist.")
+                logger.error(f"[LIBRARY] Error: Source file {file_path} does not exist.")
                 return False
 
             # Fallback parsing du nom de fichier si les métadonnées manquent
@@ -142,17 +145,17 @@ class LibraryService:
             
             # If the destination already exists (exact same filename), we don't overwrite
             if dest.exists():
-                print(f"[LIBRARY] Skipping: {src.name} already exists in library ({dest})")
+                logger.info(f"[LIBRARY] Skipping: {src.name} already exists in library ({dest})")
                 return False
 
             # Move the real file to the library
             shutil.move(str(src), str(dest))
             
-            print(f"[LIBRARY] Successfully organized {category} {src.name} to {dest}")
+            logger.info(f"[LIBRARY] Successfully organized {category} {src.name} to {dest}")
             return True
 
         except Exception as e:
-            print(f"[LIBRARY] Error organizing {category} {file_path}: {e}")
+            logger.error(f"[LIBRARY] Error organizing {category} {file_path}: {e}")
             return False
 
     def find_in_library(self, filename: str) -> Optional[Path]:
