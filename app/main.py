@@ -143,9 +143,18 @@ class CachedStaticFiles(StaticFiles):
         return resp
 
 
+class RevalidatingStaticFiles(StaticFiles):
+    """Forces ETag/Last-Modified revalidation on JS/CSS modules to prevent version skew across releases."""
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        if resp.status_code == 200:
+            resp.headers["Cache-Control"] = "no-cache"
+        return resp
+
+
 app.mount("/posters", CachedStaticFiles(directory=settings.POSTER_DIR), name="posters")
 app.mount("/static/error_dumps", StaticFiles(directory="data/error_dumps"), name="error_dumps")
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+app.mount("/static", RevalidatingStaticFiles(directory="app/static"), name="static")
 
 app.include_router(config.router, prefix="/api", tags=["config"])
 app.include_router(downloads.router, prefix="/api", tags=["downloads"])

@@ -149,23 +149,10 @@ document.addEventListener('DOMContentLoaded', () => {
     initModals();
 
     // ── Initial Data Load with Splash Progress ────────────────────────────────
-    splash.init(2); // Critical path only: config + initial Explorer releases
+    splash.init(5); // 5 steps: config, releases, downloads, errors, stats
 
     setLanguage(initialLang);
     ['releases'].forEach(v => { loadFilters(v); updateTagsUI(`filter-tags-${v}`, state[v]); });
-
-    const scheduleBackgroundPrefetch = () => {
-        const run = () => {
-            fetchDownloads();
-            fetchErrors();
-            fetchStats();
-        };
-        if ('requestIdleCallback' in window) {
-            window.requestIdleCallback(run, { timeout: 1500 });
-        } else {
-            setTimeout(run, 150);
-        }
-    };
 
     const initApp = async () => {
         try {
@@ -191,10 +178,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    Promise.resolve(fetchData('releases')).finally(() => {
-        splash.step('releases');
-        scheduleBackgroundPrefetch();
-    });
+    Promise.resolve(fetchData('releases')).finally(() => splash.step('releases'));
+    Promise.resolve(fetchDownloads()).finally(() => splash.step('downloads'));
+    Promise.resolve(fetchErrors()).finally(() => splash.step('errors'));
+    Promise.resolve(fetchStats()).finally(() => splash.step('stats'));
     initApp();
 
     // ── Service Worker Registration (PWA) ─────────────────────────────────────

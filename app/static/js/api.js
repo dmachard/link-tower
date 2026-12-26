@@ -49,12 +49,11 @@ export const fetchData = async (view) => {
         const mobCountEl = document.getElementById(`mobile-count-${view}`);
         if (mobCountEl) mobCountEl.textContent = viewState.total;
 
-        if (state.currentView === view) {
-            if (view === 'releases') renderReleases(viewState.items);
-            else if (view === 'errors') {
-                renderErrors(data.items);
-                renderPagination('errors');
-            }
+        if (view === 'errors') {
+            renderErrors(data.items);
+            renderPagination('errors');
+        } else if (state.currentView === view && view === 'releases') {
+            renderReleases(viewState.items);
         }
     } catch (err) {
         console.error(`Error fetching ${view}:`, err);
@@ -85,10 +84,7 @@ export const fetchDownloads = async () => {
         state.downloads.items = Array.isArray(files) ? files : [];
         state.downloads.active = (active && !active.detail) ? active : {};
         updateDownloadCounters();
-
-        if (state.currentView === 'downloads') {
-            renderDownloads(state.downloads.items);
-        }
+        renderDownloads(state.downloads.items);
     } catch (err) {
         console.error('Error fetching downloads:', err);
     }
