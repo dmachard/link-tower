@@ -7,8 +7,8 @@ The Universal Scraper allows complex multi-step scraping (chaining) where result
 - **`yield_links: true`**: Explicitly tells the scraper that extracted links are final results to be saved in the database.
 - **`use_browser: true`**: Uses the headless Chromium instance (Webtop) to handle Javascript, wait for elements, or bypass protections.
 - **`wait_for: 'selector'`**: Used with `use_browser: true`. Pauses the scraper until the specified CSS element (or text like `text=...`) appears on the page.
-- **`wait_timeout: 30`**: (Optional) Time in seconds to wait for `wait_for` before timing out (default: 15s).
-- **`wait_until: 'networkidle'`**: (Optional) Browser condition to wait for: `load`, `domcontentloaded`, `networkidle` (default: `domcontentloaded`).
+- **`wait_timeout: 30`**: (Optional) Time in seconds to wait for `wait_for`, `click_selector`, and post-click load state before timing out (default: 30s).
+- **`wait_until: 'networkidle'`**: (Optional) Browser condition to wait for on `goto` and after `click_selector`: `load`, `domcontentloaded`, `networkidle` (default: `domcontentloaded`).
 - **`click_selector: 'selector'`**: Used with `use_browser: true`. Instructs the browser to click the specified CSS element before extracting the page content.
 - **`js_code: |`**: Used with `use_browser: true`. Executes custom Javascript within the page to manually extract complex data. The code must return an array of strings (URLs) or dictionaries. If it returns dictionaries, they can contain `url` (the target link to follow/unlock), `scraped_url` (an optional custom stable identifier like `url#Episode-1` to check/record in the database instead of the volatile URL to avoid duplicate scraping/unlocking of the same item), and other custom properties (like `title`, `release`, etc.).
 - **`scrape_once: true`**: Instructs the scraper to memorize the URL of this step in the database so it is never scraped again during future runs (prevents infinite loops on old articles).

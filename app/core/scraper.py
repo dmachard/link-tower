@@ -559,17 +559,24 @@ class Scraper:
                     ctx_pw = await browser.new_context(user_agent=headers.get("User-Agent", self.headers["User-Agent"]), extra_http_headers=headers)
                 page = await ctx_pw.new_page()
                 try:
-                    try: resp = await page.goto(url, wait_until=step.get("wait_until", "domcontentloaded"), timeout=self.timeout*1000)
+                    wait_until = step.get("wait_until", "domcontentloaded")
+                    wait_timeout_ms = step.get("wait_timeout", 30) * 1000
+                    try: resp = await page.goto(url, wait_until=wait_until, timeout=self.timeout*1000)
                     except Exception as e:
                         if "Download is starting" in str(e):
                             req = await page.request.get(url)
                             return await req.text()
                         raise e
                     if step.get("wait_for"):
-                        await page.wait_for_selector(step["wait_for"], state="attached", timeout=step.get("wait_timeout", 15)*1000)
+                        await page.wait_for_selector(step["wait_for"], state="attached", timeout=wait_timeout_ms)
                     if step.get("click_selector"):
-                        await page.click(step["click_selector"])
-                        await page.wait_for_load_state("networkidle", timeout=10000)
+                        await page.click(step["click_selector"], timeout=wait_timeout_ms)
+                        try:
+                            await page.wait_for_load_state(wait_until, timeout=wait_timeout_ms)
+                        except Exception as load_err:
+                            logger.debug(
+                                f"[{self.name}] [{step_name}] Post-click wait_for_load_state('{wait_until}') timed out, proceeding with current DOM: {load_err}"
+                            )
                     if step.get("js_code"):
                         res = await page.evaluate(self._render_string(step["js_code"], context), context)
                         return json.dumps(res)
@@ -689,13 +696,22 @@ class Scraper:
                     
         return list(unique_by_base.values())
 
-    def _matches_keywords(self, text: str, required: Dict[str, str] = None, excluded: List[str] = None) -> Optional[List[str]]:
+    def _matches_keywords(self, text: str, required: Any = None, excluded: List[str] = None) -> Optional[List[str]]:
         if not text: return None
         tlow = text.lower()
         tags = []
         if required:
+            pairs: List[Tuple[str, str]] = []
+            if isinstance(required, dict):
+                pairs = list(required.items())
+            elif isinstance(required, list):
+                for entry in required:
+                    if isinstance(entry, dict):
+                        pairs.extend(entry.items())
+                    elif isinstance(entry, str):
+                        pairs.append((entry, entry))
             found = False
-            for kw, tag in required.items():
+            for kw, tag in pairs:
                 if re.search(kw, tlow, re.IGNORECASE):
                     tags.append(tag)
                     found = True

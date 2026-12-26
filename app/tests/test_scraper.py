@@ -472,3 +472,38 @@ async def test_scraper_ignore_qualities():
         results.append(res)
     assert len(results) == 1  # Kept!
 
+
+@pytest.mark.asyncio
+async def test_fetch_with_browser_click_selector_ignores_load_state_timeout():
+    """Post-click wait_for_load_state timeout should not abort DOM extraction."""
+    scraper = Scraper({"name": "TestClickTimeout", "steps": []})
+    step = {"name": "click_step", "click_selector": "button.reveal"}
+
+    mock_page = AsyncMock()
+    mock_page.goto = AsyncMock(return_value=MagicMock())
+    mock_page.click = AsyncMock()
+    mock_page.wait_for_load_state = AsyncMock(side_effect=TimeoutError("Timeout 10000ms exceeded"))
+    mock_page.content = AsyncMock(return_value="<html><body><a href='https://example.com/file.mkv'>dl</a></body></html>")
+    mock_page.close = AsyncMock()
+
+    mock_ctx = AsyncMock()
+    mock_ctx.new_page = AsyncMock(return_value=mock_page)
+
+    mock_browser = AsyncMock()
+    mock_browser.contexts = [mock_ctx]
+    mock_browser.close = AsyncMock()
+
+    mock_pw_cm = AsyncMock()
+    mock_pw_cm.__aenter__ = AsyncMock(return_value=MagicMock())
+    mock_pw_cm.__aexit__ = AsyncMock(return_value=False)
+
+    with patch("playwright.async_api.async_playwright", return_value=mock_pw_cm), \
+         patch("app.services.browser_manager.browser_manager.get_browser", new_callable=AsyncMock, return_value=mock_browser):
+        html = await scraper._fetch_with_browser("https://site.com/item", step, {}, {})
+
+    assert html is not None and "file.mkv" in html
+    mock_page.click.assert_awaited_once_with("button.reveal", timeout=30000)
+    mock_page.wait_for_load_state.assert_awaited_once_with("domcontentloaded", timeout=30000)
+    mock_page.content.assert_awaited_once()
+    assert scraper._matches_keywords("French (Français)", [{r"\bfrench\b": "FR"}]) == ["FR"]
+
